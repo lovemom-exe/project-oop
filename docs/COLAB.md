@@ -40,3 +40,34 @@ Tải `recon/`, `points_metric.ply`, `to_room.json` từ Drive về `data/scenes
 uv run office3d build data/scenes/<tên-phòng>
 uv run office3d evaluate data/scenes/<tên-phòng>/layout.json data/scenes/<tên-phòng>/ground_truth.json
 ```
+
+## Chạy từ terminal bằng Colab CLI
+
+Cài [google-colab-cli](https://github.com/googlecolab/google-colab-cli) ngoài dự án:
+
+```bash
+uv tool install google-colab-cli
+```
+
+Đăng nhập Colab theo hướng dẫn của CLI, rồi chạy từ thư mục gốc dự án:
+
+```bash
+uv run office3d remote-reconstruct data/scenes/phong1 --gpu T4 --max-images 50
+```
+
+Lần đăng nhập đầu, `colab new` in URL đăng nhập; mở URL và dán mã xác thực vào terminal. Nếu keyring
+trên Linux bị khoá, dùng `--auth=adc` theo tài liệu của `google-colab-cli`.
+
+Lệnh tạo frame cục bộ nếu `frames/` chưa có, build wheel, chia gói ảnh thành phần tối đa 50 MB,
+chạy MapAnything trên Colab rồi tải `recon/` về. Thư mục này có `cameras.json`, `points.ply`,
+`depths.npz` và `remote_metrics.json` (GPU, số ảnh, thời gian, VRAM đỉnh). Phiên được dừng tự động;
+`--keep` giữ phiên lại để kiểm tra.
+
+`colab exec` mặc định có thể coi phiên im lặng quá 30 giây là lỗi. Lệnh này truyền `--timeout 0`
+theo mặc định để chờ tải trọng số và suy luận lâu. Có thể thay đổi timeout bằng `--timeout S`.
+`--chunk-mb` đặt kích thước từng phần (1–50 MB). Dùng `--dry-run` để xem các lệnh Colab dự kiến,
+không cần cài `colab` trên PATH. Nếu Colab không cấp được GPU, thử lại sau hoặc dùng Kaggle theo
+`docs/KAGGLE.md`.
+
+Lệnh không mount Google Drive. Vì vậy mỗi lần chạy, máy ảo Colab tải lại trọng số MapAnything từ
+Hugging Face, có thể mất thêm vài phút.

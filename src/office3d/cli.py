@@ -55,6 +55,33 @@ def _cmd_reconstruct(args: argparse.Namespace) -> None:
     )
 
 
+def _cmd_remote_reconstruct(args: argparse.Namespace) -> None:
+    from office3d.remote import (
+        ColabGPUUnavailable,
+        CommandError,
+        RemoteReconstructJob,
+    )
+
+    try:
+        recon_dir = RemoteReconstructJob(
+            args.scene_dir,
+            gpu=args.gpu,
+            max_images=args.max_images,
+            keep=args.keep,
+            dry_run=args.dry_run,
+            chunk_mb=args.chunk_mb,
+            timeout=args.timeout,
+        ).run()
+    except ColabGPUUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+    except (CommandError, OSError, ValueError) as exc:
+        print(f"Lỗi chạy tái tạo trên Colab: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not args.dry_run:
+        print(f"Đã tải kết quả tái tạo vào {recon_dir}")
+
+
 def _cmd_align(args: argparse.Namespace) -> None:
     from office3d.layout import AxisAlignedBoxLayoutEstimator
     from office3d.pipeline import Pipeline, SceneDir
@@ -144,6 +171,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--minibatch", type=int, default=1)
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=_cmd_reconstruct)
+
+    s = sub.add_parser("remote-reconstruct", help="bước 2: MapAnything trên GPU Colab")
+    s.add_argument("scene_dir", type=Path)
+    s.add_argument("--gpu", default="T4")
+    s.add_argument("--max-images", type=int, default=None)
+    s.add_argument("--keep", action="store_true")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--chunk-mb", type=int, default=50)
+    s.add_argument("--timeout", type=int, default=0)
+    s.set_defaults(func=_cmd_remote_reconstruct)
 
     s = sub.add_parser("align", help="bước 3: quy về mét và căn trục phòng")
     s.add_argument("scene_dir", type=Path)
