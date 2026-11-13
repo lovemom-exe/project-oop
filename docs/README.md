@@ -7,6 +7,7 @@
 | [LAYOUT_SCHEMA.md](LAYOUT_SCHEMA.md) | Đặc tả `layout.json` lược đồ 0.1 |
 | [CAPTURE_PROTOCOL.md](CAPTURE_PROTOCOL.md) | Quy trình quay video và phiếu đo phòng |
 | [COLAB.md](COLAB.md) | Chạy bước cần GPU trên Google Colab |
+| [KAGGLE.md](KAGGLE.md) | Chạy bước 1–2 trên Kaggle |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Quy ước nhánh, pull request, kiểm thử, giấy phép |
 | [ai/](ai/README.md) | Quy trình làm việc với AI: vai trò, nhiệm vụ, nhật ký agent, review, thuật toán, tham khảo |
 | [report/](report/README.md) | Báo cáo đồ án, mỗi chương một file, và nhật ký thực nghiệm |
