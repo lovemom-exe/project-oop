@@ -4,5 +4,7 @@ Mỗi dòng là một lượt làm việc của một agent. Dòng mới nhất 
 
 | Ngày | Nhiệm vụ | Agent / model / mức | Việc đã làm | Kiểm thử | Review PM | PR | Quyết định |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/11/2026 | T05 ArUco | Claude Opus 5.5 (subagent fork) | ArucoScaleEstimator, model_pixel_coords (thu nhỏ + cắt giữa như MapAnything), 11 kiểm thử | pytest 36 passed; sai số ≤ 0,14 % | [Đạt](reviews/T05.md), vòng 1 | [#1](https://github.com/lovemom-exe/project-oop/pull/1) | chờ duyệt |
+| 13/11/2026 | T02 Kaggle | Codex gpt-6-luna xhigh | Notebook Kaggle, kiểm thử mọi notebook, KAGGLE.md | pytest 29 passed | [Yêu cầu sửa](reviews/T02.md) vòng 1: sửa sai chỗ notebook Colab, định dạng ngày, câu không nguồn | — | — |
 | 13/11/2026 | Khung dự án | Claude Opus 5.5 (Claude Code) | Nghiên cứu hướng tiếp cận, kiểm giấy phép, dựng gói `office3d`, trình chỉnh sửa, notebook Colab, CI, `docs/` | pytest 25 passed; CI xanh | — (PM tự làm) | push thẳng `main` theo yêu cầu (commit `bca9181`, `0848258`, `cf2f641`) | Nguyễn Minh Hoàng yêu cầu đẩy lên `main` |
 | 13/11/2026 | Nghiên cứu repo | 7 subagent `web-fetch` (Claude) | Đọc README, giấy phép, yêu cầu phần cứng của SpatialLM, MapAnything, VGGT, LiteReality, AHa-3D, Colab FAQ | — | PM đối chiếu với GitHub API và Hugging Face API | — | — |
