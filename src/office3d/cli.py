@@ -64,6 +64,7 @@ def _cmd_align(args: argparse.Namespace) -> None:
         IdentityAligner,
         ManhattanAligner,
         ModelMetricScaleEstimator,
+        ScaleError,
     )
 
     scale = (
@@ -74,7 +75,15 @@ def _cmd_align(args: argparse.Namespace) -> None:
     aligner = IdentityAligner() if args.aligner == "identity" else ManhattanAligner()
     pipeline = Pipeline(AxisAlignedBoxLayoutEstimator(), scale_estimator=scale, aligner=aligner)
     sd = SceneDir(args.scene_dir)
-    cloud, transform = pipeline.to_room_frame(sd, Reconstruction.load(sd.recon), force=True)
+    try:
+        cloud, transform = pipeline.to_room_frame(sd, Reconstruction.load(sd.recon), force=True)
+    except ScaleError as exc:
+        if isinstance(scale, ArucoScaleEstimator):
+            print(scale.summary())
+        print(f"Không ước lượng được tỉ lệ: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if isinstance(scale, ArucoScaleEstimator):
+        print(scale.summary())
     lo, hi = cloud.bounds(0.5)
     print(f"Hệ số tỉ lệ {transform.scale:.4f}; hộp bao (m): {(hi - lo).round(3).tolist()}")
 
