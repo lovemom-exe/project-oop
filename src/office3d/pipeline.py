@@ -108,7 +108,9 @@ class Pipeline:
             raise ValueError("chưa cấu hình bộ ước lượng tỉ lệ (bước 3)")
         scaled = Similarity(scale=self.scale_estimator.estimate(recon))
         aligned = (
-            self.aligner.align(recon.cloud.transformed(scaled)) if self.aligner else Similarity()
+            self.aligner.align(recon.cloud.transformed(scaled), recon)
+            if self.aligner
+            else Similarity()
         )
         transform = aligned.compose(scaled)
         cloud = recon.cloud.transformed(transform)

@@ -27,7 +27,11 @@ class FrameAligner(ABC):
     name: str = "base"
 
     @abstractmethod
-    def align(self, cloud: PointCloud) -> Similarity: ...
+    def align(self, cloud: PointCloud, reconstruction: Reconstruction | None = None) -> Similarity:
+        """`reconstruction` (tuỳ chọn) cho thêm gợi ý, ví dụ hướng lên suy từ tư thế camera.
+
+        Chỉ dùng hướng của camera, không dùng vị trí, nên không phụ thuộc tỉ lệ của `cloud`.
+        """
 
 
 class IdentityAligner(FrameAligner):
@@ -35,5 +39,5 @@ class IdentityAligner(FrameAligner):
 
     name = "identity"
 
-    def align(self, cloud: PointCloud) -> Similarity:
+    def align(self, cloud: PointCloud, reconstruction: Reconstruction | None = None) -> Similarity:
         return Similarity()

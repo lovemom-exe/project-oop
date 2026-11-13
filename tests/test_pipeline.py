@@ -92,9 +92,16 @@ def test_cli_synth_build_evaluate(tmp_path, capsys):
     assert "sai" in out and "KHÔNG ĐẠT" not in out
 
 
-def test_unimplemented_steps_fail_clearly(tmp_path):
+def test_unimplemented_steps_fail_clearly(tmp_path, monkeypatch):
+    # Bước "plane" đã được cài (T04); giả lập một bước chưa cài để giữ ý nghĩa kiểm thử.
+    from office3d.layout import PlaneFitLayoutEstimator
+
+    def not_ready(self, cloud):
+        raise NotImplementedError("bước giả lập chưa cài")
+
+    monkeypatch.setattr(PlaneFitLayoutEstimator, "estimate", not_ready)
+    main(["synth", str(tmp_path)])
     with pytest.raises(SystemExit) as exc:
-        main(["synth", str(tmp_path)])
         main(["build", str(tmp_path), "--layout", "plane"])
     assert exc.value.code == 2
 
