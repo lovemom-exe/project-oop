@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>office3d editor</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; font-size: 14px; }
+      body { margin: 0; overflow: hidden; background: #f3f2ee; }
+      #viewport { position: fixed; inset: 0; }
+      #panel {
+        position: fixed; top: 12px; left: 12px; width: 280px; padding: 12px 14px;
+        background: rgba(255, 255, 255, 0.94); border-radius: 8px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+      }
+      #panel h1 { font-size: 15px; margin: 0 0 8px; }
+      #panel .row { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+      #panel button, #panel label.file {
+        font: inherit; padding: 4px 8px; border: 1px solid #bbb; border-radius: 6px;
+        background: #fff; cursor: pointer;
+      }
+      #panel button[aria-pressed="true"] { background: #dbe7f5; border-color: #4e79a7; }
+      #panel input[type="file"] { display: none; }
+      #info dt { color: #666; }
+      #info dd { margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+      #help { color: #666; font-size: 12px; margin-top: 8px; }
+      #error { color: #b3261e; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="panel">
+      <h1>office3d editor</h1>
+      <div class="row">
+        <label class="file">Mở layout.json<input id="open" type="file" accept=".json" /></label>
+        <button id="save">Lưu layout.json</button>
+      </div>
+      <div class="row">
+        <button id="mode-translate" aria-pressed="true">Di chuyển (G)</button>
+        <button id="mode-rotate" aria-pressed="false">Xoay (R)</button>
+        <button id="delete">Xoá (Del)</button>
+      </div>
+      <dl id="info"></dl>
+      <div id="error"></div>
+      <div id="help">Bấm vào đồ vật để chọn. Kéo chuột để xoay góc nhìn, cuộn để phóng to. Esc bỏ chọn. Có thể kéo thả file layout.json vào cửa sổ.</div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

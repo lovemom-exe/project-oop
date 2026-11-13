@@ -1,6 +1,15 @@
 # input media and generated outputs (keep the repo small)
 data/raw/
+data/scenes/
 outputs/
+*.ply
+*.glb
+*.npz
+
+# javascript
+node_modules/
+editor/dist/
+.ruff_cache/
 *.mp4
 *.mov
 *.avi

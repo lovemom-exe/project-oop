@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "office3d"
+version = "0.1.0"
+description = "Dựng mô hình 3D có số đo thật của văn phòng từ ảnh hoặc video"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nguyễn Minh Hoàng" }, { name = "Chu Đức Chính" }]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    # MapAnything ghim opencv-python-headless==4.10.0.84, nên không đặt cận dưới cao hơn 4.10.
+    "opencv-python-headless>=4.10",
+    "open3d>=0.18",
+    "trimesh>=4.0",
+    "shapely>=2.0",
+    "mapbox-earcut>=1.0",
+]
+
+[project.optional-dependencies]
+# Bước 2 (chạy trên Colab GPU). Ghim commit để mọi người dùng cùng một phiên bản.
+recon = [
+    "mapanything @ git+https://github.com/facebookresearch/map-anything@3d10cf7a3016fc0f9bb13a071ee66c47b10be0d9",
+]
+# Bước 5a (chạy trên Colab GPU): Grounding DINO và SAM 2 qua transformers, không cần build CUDA.
+detect = [
+    "transformers>=5.0",
+    "pillow>=10",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+office3d = "office3d.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/office3d"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Plugin pytest của dash (phụ thuộc gián tiếp qua open3d) không dùng tới và gây cảnh báo.
+addopts = ["-p", "no:dash"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

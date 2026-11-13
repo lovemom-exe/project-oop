@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài uv
+        run: pip install uv
+      - name: Cài phụ thuộc (không cài extra recon/detect vì cần GPU)
+        run: uv sync --locked --extra dev
+      - name: Ruff
+        run: uv run ruff check src tests && uv run ruff format --check src tests
+      - name: Pytest
+        run: uv run pytest -q
+
+  editor:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
