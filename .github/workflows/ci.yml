@@ -9,10 +9,12 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Cài thư viện hệ thống mà Open3D cần khi import
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgl1 libgomp1
       - name: Cài uv
         run: pip install uv
       - name: Cài phụ thuộc (không cài extra recon/detect vì cần GPU)
@@ -28,8 +30,8 @@ jobs:
       run:
         working-directory: editor
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
       - run: npm ci
