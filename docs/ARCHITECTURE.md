@@ -152,7 +152,7 @@ classDiagram
   Pose ..> Similarity : apply_to_pose()
 ```
 
-## Trạng thái cài đặt (13/11/2026)
+## Trạng thái cài đặt (cập nhật 13/11/2026, T04)
 
 | Lớp | Trạng thái | Kiểm thử |
 | --- | --- | --- |
@@ -162,8 +162,10 @@ classDiagram
 | `MapAnythingReconstructor` | Xong, chưa chạy trên dữ liệu thật | Cần GPU, chạy bằng notebook |
 | `ManualDistanceScaleEstimator`, `IdentityAligner`, `AxisAlignedBoxLayoutEstimator` | Xong | `tests/test_pipeline.py` |
 | `JsonExporter`, `GltfExporter` | Xong | `tests/test_pipeline.py` |
-| `ColmapReconstructor`, `ArucoScaleEstimator`, `ManhattanAligner` | Còn trống (A) | — |
-| `PlaneFitLayoutEstimator` | Còn trống (B) | — |
+| `PlaneRansac`, `histogram_peaks` (`core/ransac.py`) | Xong (T04) | `tests/test_manhattan.py` |
+| `ManhattanAligner` | Xong (T04): sai lệch trục ≤ 0,03°, sàn ≤ 1 mm, góc phòng ≤ 2 mm trên phòng tổng hợp | `tests/test_manhattan.py` |
+| `PlaneFitLayoutEstimator` (phòng tường vuông góc, cả chữ L) | Xong (T04): đỉnh đa giác ≤ 1 mm, kích thước ≤ 0,02 % trên phòng tổng hợp | `tests/test_plane_fit.py` |
+| `ColmapReconstructor`, `ArucoScaleEstimator` | Còn trống (A) | — |
 | `MaskLiftingDetector` | Còn trống (A: 5a, B: 5b) | — |
 
 Lớp "còn trống" báo `NotImplementedError` và có gợi ý thuật toán trong docstring.
