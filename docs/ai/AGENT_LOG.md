@@ -4,6 +4,8 @@ Mỗi dòng là một lượt làm việc của một agent. Dòng mới nhất 
 
 | Ngày | Nhiệm vụ | Agent / model / mức | Việc đã làm | Kiểm thử | Review PM | PR | Quyết định |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/11/2026 | T02 Kaggle, vòng 2 | Codex gpt-6-luna xhigh | Sửa kiểm thử thay vì notebook Colab, định dạng ngày, bỏ câu không nguồn | pytest 30 passed | [Đạt](reviews/T02.md) | [#2](https://github.com/lovemom-exe/project-oop/pull/2) | chờ duyệt |
+| 13/11/2026 | T01 Colab CLI | Codex gpt-6-luna xhigh | Gói `office3d.remote`, lệnh `remote-reconstruct`, 9 kiểm thử | pytest 34 passed | [Yêu cầu sửa](reviews/T01.md) vòng 1: dry-run vẫn chạy `uv build` (kiểm thử che mất), build wheel không có kiểm thử, output không hiện khi đang chạy | — | — |
 | 13/11/2026 | T05 ArUco | Claude Opus 5.5 (subagent fork) | ArucoScaleEstimator, model_pixel_coords (thu nhỏ + cắt giữa như MapAnything), 11 kiểm thử | pytest 36 passed; sai số ≤ 0,14 % | [Đạt](reviews/T05.md), vòng 1 | [#1](https://github.com/lovemom-exe/project-oop/pull/1) | chờ duyệt |
 | 13/11/2026 | T02 Kaggle | Codex gpt-6-luna xhigh | Notebook Kaggle, kiểm thử mọi notebook, KAGGLE.md | pytest 29 passed | [Yêu cầu sửa](reviews/T02.md) vòng 1: sửa sai chỗ notebook Colab, định dạng ngày, câu không nguồn | — | — |
 | 13/11/2026 | Khung dự án | Claude Opus 5.5 (Claude Code) | Nghiên cứu hướng tiếp cận, kiểm giấy phép, dựng gói `office3d`, trình chỉnh sửa, notebook Colab, CI, `docs/` | pytest 25 passed; CI xanh | — (PM tự làm) | push thẳng `main` theo yêu cầu (commit `bca9181`, `0848258`, `cf2f641`) | Nguyễn Minh Hoàng yêu cầu đẩy lên `main` |
