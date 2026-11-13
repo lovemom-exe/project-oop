@@ -36,3 +36,7 @@ của mình; nhờ mẫu Strategy, bản của con người được cài thành
 | P-04 | Bố cục mốc: hộp bao bỏ 0,5 % điểm mỗi đầu | 4 | Mốc so sánh đơn giản | `layout/base.py` `AxisAlignedBoxLayoutEstimator` | Claude Opus 5.5 |
 | P-05 | Ghép đồ vật tham lam theo khoảng cách để đánh giá | đánh giá | Chuẩn trong đánh giá phát hiện | `evaluate.py` `compare_objects` | Claude Opus 5.5 |
 | P-06 | Tỉ lệ từ marker ArUco: nâng góc lên 3D bằng độ sâu, lọc MAD, trung vị | 3 | Docstring PM; cách cắt ảnh đọc từ mã MapAnything | `scale/aruco.py` `ArucoScaleEstimator` (PR #1) | Claude Opus 5.5 (fork) |
+| P-07 | RANSAC mặt phẳng lấy mẫu cục bộ, khớp lại bằng SVD | 3, 4 | Fischler & Bolles 1981 | `core/ransac.py` `PlaneRansac` (PR #4) | Claude Opus 5.5 (fork) |
+| P-08 | Căn trục Manhattan: hướng chính của pháp tuyến, trung bình vòng 4φ | 3 | Giả thiết Manhattan | `scale/manhattan.py` `ManhattanAligner` (PR #4) | Claude Opus 5.5 (fork) |
+| P-09 | Bố cục: RANSAC tường trên dải sát trần, lưới ô phủ sàn/trần ra đa giác | 4 | Đề xuất của agent | `layout/plane_fit.py` `PlaneFitLayoutEstimator` (PR #4) | Claude Opus 5.5 (fork) |
+| P-10 | Điểm trong đa giác (tia), va chạm hình chữ nhật xoay (định lý trục tách) | 8 | Hình học tính toán chuẩn | `editor/src/geometry2d.js` (T03) | Codex gpt-6-luna |
