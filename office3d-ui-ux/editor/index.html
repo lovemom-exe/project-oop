@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>office3d Home Planner — Thiết kế &amp; Mô phỏng Văn phòng 3D</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <!-- Thanh điều hướng trung tâm -->
+    <header id="topbar">
+      <div class="brand-group">
+        <div class="brand-logo">3D</div>
+        <div class="brand-title">
+          <strong>office3d Home Planner</strong>
+          <span id="active-scene-label">Văn phòng chuẩn</span>
+        </div>
+        <span id="server-status" class="status-pill">Đang kết nối...</span>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Không gian làm việc">
+        <button class="nav-tab" role="tab" data-tab="editor" aria-selected="true">
+          Thiết kế 3D
+        </button>
+        <button class="nav-tab" role="tab" data-tab="capture" aria-selected="false">
+          Video &amp; Ảnh
+        </button>
+        <button class="nav-tab" role="tab" data-tab="pipeline" aria-selected="false">
+          Dựng cảnh 3D
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <label class="btn">
+          Mở JSON
+          <input id="open-json-input" class="hidden-input" type="file" accept=".json" />
+        </label>
+        <button id="btn-save-server" class="btn" disabled>Lưu Server</button>
+        <button id="btn-download-json" class="btn">Tải JSON</button>
+        <button id="btn-export-glb" class="btn btn-primary">Xuất .GLB</button>
+        <button id="btn-toggle-guide" class="btn" aria-pressed="false">? Hướng dẫn</button>
+      </div>
+    </header>
+
+    <!-- Khung vẽ 3D nền -->
+    <div id="viewport"></div>
+
+    <!-- PHÂN KHU 1: THIẾT KẾ 3D (HOME PLANNER) -->
+    <section id="view-editor" class="editor-overlay">
+      <!-- Bảng bên trái -->
+      <aside class="side-panel">
+        <div class="planner-hero-card">
+          <img src="./images/hero-office-planner.jpg" alt="Không gian văn phòng 3D" />
+          <div class="planner-hero-content">
+            <strong>Thiết kế Văn phòng 3D</strong>
+            <button id="btn-open-room-modal" type="button" class="hero-mini-btn">
+              + Tạo phòng mới
+            </button>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">
+            <span>Mẫu Phòng Có Sẵn</span>
+            <button id="btn-quick-input" type="button" class="btn btn-sm">+ Từ Video</button>
+          </div>
+          <div id="preset-grid" class="preset-grid"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">
+            <span>Phòng Trên Server</span>
+            <span id="server-room-count" style="text-transform: none; font-weight: 500">0 phòng</span>
+          </div>
+          <div id="server-rooms-list" class="server-room-list"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">
+            <span>Thư viện Nội thất</span>
+          </div>
+          <div id="catalog-filters" class="filter-pills">
+            <button type="button" class="filter-pill" data-group="all" aria-pressed="true">Tất cả</button>
+            <button type="button" class="filter-pill" data-group="work" aria-pressed="false">Bàn</button>
+            <button type="button" class="filter-pill" data-group="seating" aria-pressed="false">Ghế &amp; Sofa</button>
+            <button type="button" class="filter-pill" data-group="storage" aria-pressed="false">Tủ &amp; Kệ</button>
+            <button type="button" class="filter-pill" data-group="decor" aria-pressed="false">Trang trí</button>
+          </div>
+          <div id="catalog-grid" class="catalog-grid"></div>
+        </div>
+
+        <div class="section-card" style="display: flex; flex-direction: column">
+          <div class="section-title">
+            <span>Đồ vật trong phòng</span>
+            <span id="object-count-badge">0 món</span>
+          </div>
+          <div id="object-list" class="object-list"></div>
+        </div>
+      </aside>
+
+      <!-- Thanh công cụ nổi ở giữa -->
+      <div class="floating-toolbar" role="toolbar" aria-label="Công cụ 3D">
+        <button id="mode-translate" class="btn" aria-pressed="true">Di chuyển (G)</button>
+        <button id="mode-rotate" class="btn" aria-pressed="false">Xoay (R)</button>
+        <button id="mode-measure" class="btn" aria-pressed="false">Thước đo (M)</button>
+        <div class="toolbar-sep"></div>
+        <button id="btn-duplicate" class="btn" disabled>Nhân bản</button>
+        <button id="btn-delete" class="btn btn-danger" disabled>Xoá</button>
+        <div class="toolbar-sep"></div>
+        <button id="btn-undo" class="btn" disabled>↶</button>
+        <button id="btn-redo" class="btn" disabled>↷</button>
+        <div class="toolbar-sep"></div>
+        <button id="btn-view-3d" class="btn">3D</button>
+        <button id="btn-view-top" class="btn">2D</button>
+        <button id="btn-toggle-cutaway" class="btn" aria-pressed="true">Tường tự ẩn</button>
+        <button id="btn-toggle-dims" class="btn" aria-pressed="true">Số đo tường</button>
+        <select id="floor-theme-select" class="toolbar-select">
+          <option value="oak">Sàn gỗ sồi</option>
+          <option value="tile">Gạch vân đá</option>
+          <option value="carpet">Thảm nỉ</option>
+          <option value="blueprint">Lưới CAD</option>
+        </select>
+        <button id="btn-toggle-style" class="btn" aria-pressed="true">Nội thất 3D</button>
+        <button id="btn-toggle-cloud" class="btn" aria-pressed="false">Đám mây điểm</button>
+      </div>
+
+      <!-- Bảng bên phải -->
+      <aside class="side-panel right-panel">
+        <div class="section-card">
+          <div class="section-title">
+            <span>Kích thước Mặt bằng</span>
+            <button id="btn-resize-room" type="button" class="btn btn-sm">Đổi cỡ phòng</button>
+          </div>
+          <div id="room-stats" class="stats-grid"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">
+            <span>Thuộc tính Đồ vật</span>
+            <span id="selected-label" style="text-transform: none; font-weight: 600; color: #0f766e">Chưa chọn</span>
+          </div>
+          <fieldset id="numeric-fieldset" class="inspector-fields" disabled>
+            <div class="field-group">
+              <label for="num-x">Tâm X (m)</label>
+              <input id="num-x" type="number" step="0.05" />
+            </div>
+            <div class="field-group">
+              <label for="num-y">Tâm Y (m)</label>
+              <input id="num-y" type="number" step="0.05" />
+            </div>
+            <div class="field-group">
+              <label for="num-sx">Dài (m)</label>
+              <input id="num-sx" type="number" step="0.05" min="0.1" />
+            </div>
+            <div class="field-group">
+              <label for="num-sy">Rộng (m)</label>
+              <input id="num-sy" type="number" step="0.05" min="0.1" />
+            </div>
+            <div class="field-group">
+              <label for="num-sz">Cao (m)</label>
+              <input id="num-sz" type="number" step="0.05" min="0.1" />
+            </div>
+            <div class="field-group">
+              <label for="num-yaw">Góc xoay (°)</label>
+              <input id="num-yaw" type="number" step="5" />
+            </div>
+          </fieldset>
+          <div class="quick-yaw-row">
+            <button type="button" class="btn btn-yaw-step" data-step="-90" disabled>-90°</button>
+            <button type="button" class="btn btn-yaw-step" data-step="-45" disabled>-45°</button>
+            <button type="button" class="btn btn-yaw-step" data-step="45" disabled>+45°</button>
+            <button type="button" class="btn btn-yaw-step" data-step="90" disabled>+90°</button>
+          </div>
+          <div id="numeric-error" style="color: #dc2626; font-size: 11.5px; margin-top: 6px"></div>
+        </div>
+
+        <div id="ruler-panel" class="alert-box alert-ruler" hidden></div>
+
+        <div class="section-card">
+          <div class="section-title">
+            <span>Va chạm Nội thất</span>
+          </div>
+          <div id="collision-box" class="alert-box alert-ok">Không có va chạm.</div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- PHÂN KHU 2: VIDEO & ẢNH ĐẦU VÀO -->
+    <section id="view-capture" class="workspace-drawer" hidden>
+      <div class="drawer-container">
+        <div class="showcase-banner">
+          <div class="showcase-banner-text">
+            <h1>Quản lý Phòng Server &amp; Dữ liệu Video / Ảnh</h1>
+            <div class="inline-row">
+              <select id="scene-select" style="padding: 6px 10px; border-radius: 7px; border: 1px solid #cbc4b6; min-width: 210px">
+              </select>
+              <button id="btn-delete-server-scene" type="button" class="btn btn-danger" disabled>
+                Xoá phòng Server
+              </button>
+            </div>
+            <div class="inline-row">
+              <input
+                id="new-scene-name"
+                type="text"
+                placeholder="Tên phòng mới (vd: phong-302)"
+                style="padding: 6px 10px; border-radius: 7px; border: 1px solid #cbc4b6; width: 210px"
+              />
+              <button id="btn-create-scene" type="button" class="btn btn-primary">+ Tạo phòng trống</button>
+              <button id="btn-open-room-modal-2" type="button" class="btn">+ Tạo phòng theo kích thước</button>
+            </div>
+          </div>
+          <div class="showcase-banner-img">
+            <img src="./images/video-to-3d-scan.jpg" alt="Quét video sang mặt bằng 3D" />
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel-card">
+            <h2>Video &amp; Bộ ảnh Khung hình</h2>
+
+            <div id="media-dropzone" class="dropzone">
+              <strong>Kéo thả Video hoặc Ảnh vào đây (hoặc bấm để chọn tệp)</strong>
+              <input
+                id="media-file-input"
+                class="hidden-input"
+                type="file"
+                accept="video/*,image/*"
+                multiple
+              />
+            </div>
+
+            <div class="video-toolbar-bar">
+              <div class="video-file-badge">
+                <span id="video-status-text">Chưa tải video</span>
+              </div>
+              <div class="inline-row">
+                <button id="btn-delete-video" type="button" class="btn btn-danger" disabled>
+                  Xoá video đã tải
+                </button>
+                <button id="btn-clear-frames" type="button" class="btn" disabled>
+                  Xoá khung hình
+                </button>
+              </div>
+            </div>
+
+            <div class="video-stage" id="video-stage">
+              <span id="video-placeholder">Chưa có video</span>
+              <video id="preview-video" controls hidden></video>
+            </div>
+
+            <div class="inline-row" style="margin-top: 12px">
+              <div class="field-group" style="width: 88px">
+                <label for="inp-fps">FPS</label>
+                <input id="inp-fps" type="number" step="0.5" min="0.5" max="15" value="2" />
+              </div>
+              <div class="field-group" style="width: 110px">
+                <label for="inp-max-side">Cạnh dài (px)</label>
+                <input id="inp-max-side" type="number" step="128" min="256" max="2048" value="1024" />
+              </div>
+              <div class="field-group" style="width: 105px">
+                <label for="inp-drop-blur">Loại mờ (%)</label>
+                <input id="inp-drop-blur" type="number" step="5" min="0" max="60" value="20" />
+              </div>
+              <div style="margin-top: 16px; display: flex; gap: 6px; flex-wrap: wrap">
+                <button id="btn-extract-frames" class="btn btn-primary">Tách khung hình</button>
+                <button id="btn-capture-current-frame" class="btn" disabled>Chụp khung</button>
+                <button id="btn-scan-markers" class="btn">Quét ArUco</button>
+              </div>
+            </div>
+
+            <div class="reconstruct-cta-box">
+              <div class="reconstruct-cta-head">
+                <div>
+                  <strong>Mô phỏng Văn phòng 3D từ Ảnh &amp; Video đầu vào</strong>
+                  <span>Tự động ước lượng kích thước phòng, tường, cửa sổ/cửa đi, đám mây điểm màu và nội thất 3D.</span>
+                </div>
+                <button id="btn-reconstruct-3d" type="button" class="btn btn-primary btn-reconstruct-lg">
+                  ✨ Dựng phòng 3D từ Ảnh / Video →
+                </button>
+              </div>
+              <div class="inline-row" style="margin-top: 8px; gap: 14px">
+                <div class="field-group" style="width: 125px">
+                  <label for="recon-height">Cao trần tham chiếu (m)</label>
+                  <input id="recon-height" type="number" step="0.1" min="2.0" max="6.0" value="2.8" />
+                </div>
+                <label class="check-row" style="margin-top: 14px">
+                  <input id="recon-openings" type="checkbox" checked />
+                  <span>Tự nhận diện cửa sổ &amp; cửa đi</span>
+                </label>
+                <label class="check-row" style="margin-top: 14px">
+                  <input id="recon-objects" type="checkbox" checked />
+                  <span>Gợi ý nội thất 3D từ ảnh</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="frames-summary" style="font-size: 12px; color: #5c6675; margin-top: 10px"></div>
+            <div id="frames-gallery" class="frames-gallery"></div>
+          </div>
+
+          <div class="panel-card">
+            <h2>Bộ Marker ArUco (DICT_4X4_50)</h2>
+            <div class="inline-row">
+              <div class="field-group" style="width: 110px">
+                <label for="inp-marker-mm">Cạnh đen (mm)</label>
+                <input id="inp-marker-mm" type="number" min="50" max="400" step="10" value="150" />
+              </div>
+              <div class="field-group" style="width: 95px">
+                <label for="inp-marker-dpi">DPI</label>
+                <input id="inp-marker-dpi" type="number" min="72" max="600" step="50" value="300" />
+              </div>
+              <button id="btn-refresh-markers" class="btn" style="margin-top: 16px">Tạo mã</button>
+            </div>
+            <div id="aruco-preview-grid" class="aruco-grid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PHÂN KHU 3: DỰNG CẢNH 3D & ĐÁNH GIÁ -->
+    <section id="view-pipeline" class="workspace-drawer" hidden>
+      <div class="drawer-container">
+        <div class="panel-card">
+          <div class="inline-row" style="justify-content: space-between; margin-bottom: 12px">
+            <h2 style="margin: 0">Trạng thái Pipeline Cảnh hiện tại</h2>
+            <div class="inline-row">
+              <button id="btn-reconstruct-pipeline" type="button" class="btn btn-primary">
+                ✨ Dựng phòng 3D từ Ảnh / Video
+              </button>
+              <button id="btn-goto-3d" class="btn">Mở Thiết kế 3D →</button>
+            </div>
+          </div>
+          <div id="pipeline-steps-grid" class="pipeline-steps"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel-card">
+            <h2>Sinh Đám mây điểm Mẫu &amp; Dựng Bố cục</h2>
+            <div class="inline-row">
+              <div class="field-group" style="width: 145px">
+                <label for="synth-shape">Hình dạng</label>
+                <select id="synth-shape">
+                  <option value="rect">Phòng chữ nhật</option>
+                  <option value="l_shape">Phòng chữ L</option>
+                </select>
+              </div>
+              <div class="field-group" style="width: 86px">
+                <label for="synth-w">Rộng X (m)</label>
+                <input id="synth-w" type="number" step="0.2" min="2.5" max="20" value="5.2" />
+              </div>
+              <div class="field-group" style="width: 86px">
+                <label for="synth-d">Sâu Y (m)</label>
+                <input id="synth-d" type="number" step="0.2" min="2.5" max="20" value="3.8" />
+              </div>
+              <div class="field-group" style="width: 86px">
+                <label for="synth-h">Cao Z (m)</label>
+                <input id="synth-h" type="number" step="0.1" min="2.0" max="6" value="2.7" />
+              </div>
+              <div class="field-group" style="width: 70px">
+                <label for="synth-seed">Seed</label>
+                <input id="synth-seed" type="number" step="1" min="0" max="999" value="0" />
+              </div>
+            </div>
+            <div class="inline-row" style="margin-top: 12px">
+              <button id="btn-run-synth" class="btn btn-primary">Sinh cảnh có đám mây điểm</button>
+              <button id="btn-run-build" class="btn">Dựng từ points_metric.ply</button>
+              <label class="btn">
+                Nạp .ply / .json
+                <input id="upload-artifact-input" class="hidden-input" type="file" accept=".ply,.json" />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h2>Đối chiếu Sai số Kích thước</h2>
+            <div class="inline-row" style="margin-bottom: 12px">
+              <button id="btn-run-evaluate" class="btn btn-primary">Chạy đánh giá</button>
+              <label class="btn">
+                Nạp ground_truth.json
+                <input id="open-gt-input" class="hidden-input" type="file" accept=".json" />
+              </label>
+            </div>
+            <div id="eval-result-box" class="section-card">
+              <span class="empty-muted">Chưa chạy đối chiếu.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODAL: TẠO PHÒNG VỚI KÍCH THƯỚC TUỲ CHỌN -->
+    <div id="room-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="room-modal-title">
+        <div class="modal-head">
+          <h2 id="room-modal-title">Tạo Phòng Theo Kích Thước Tuỳ Chọn</h2>
+          <button id="btn-close-room-modal" type="button" class="btn btn-sm">✕</button>
+        </div>
+
+        <div class="room-builder-body">
+          <div style="display: flex; flex-direction: column; gap: 9px">
+            <div class="field-group">
+              <label for="cr-name">Tên phòng (lưu Server)</label>
+              <input id="cr-name" type="text" placeholder="vd: van-phong-401" />
+            </div>
+
+            <div class="field-group">
+              <label for="cr-shape">Hình dạng mặt bằng</label>
+              <select id="cr-shape">
+                <option value="rect">Phòng chữ nhật</option>
+                <option value="l_shape">Phòng chữ L</option>
+              </select>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px">
+              <div class="field-group">
+                <label for="cr-width">Rộng X (m)</label>
+                <input id="cr-width" type="number" step="0.1" min="1.5" max="30" value="6.0" />
+              </div>
+              <div class="field-group">
+                <label for="cr-depth">Sâu Y (m)</label>
+                <input id="cr-depth" type="number" step="0.1" min="1.5" max="30" value="4.5" />
+              </div>
+              <div class="field-group">
+                <label for="cr-height">Cao Z (m)</label>
+                <input id="cr-height" type="number" step="0.1" min="1.8" max="8" value="2.8" />
+              </div>
+            </div>
+
+            <div id="cr-l-fields" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px" hidden>
+              <div class="field-group">
+                <label for="cr-cut-x">Rộng nhánh X1 (m)</label>
+                <input id="cr-cut-x" type="number" step="0.1" min="1.0" max="28" value="3.3" />
+              </div>
+              <div class="field-group">
+                <label for="cr-cut-y">Sâu nhánh Y1 (m)</label>
+                <input id="cr-cut-y" type="number" step="0.1" min="1.0" max="28" value="2.2" />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="cr-furniture-mode">Nội thất ban đầu</label>
+              <select id="cr-furniture-mode">
+                <option value="empty">Phòng trống (tự đặt đồ)</option>
+                <option value="starter">Đặt sẵn bộ bàn ghế gợi ý</option>
+                <option value="keep">Giữ nguyên nội thất đang có</option>
+              </select>
+            </div>
+
+            <label class="check-row">
+              <input id="cr-openings" type="checkbox" checked />
+              <span>Tự động gắn cửa ra vào &amp; cửa sổ kính</span>
+            </label>
+
+            <label class="check-row">
+              <input id="cr-save-server" type="checkbox" checked />
+              <span>Lưu thành phòng trên Server</span>
+            </label>
+          </div>
+
+          <div class="room-preview-box">
+            <canvas id="cr-preview-canvas" width="210" height="165"></canvas>
+            <strong id="cr-preview-area" style="font-size: 12.5px">Diện tích: 27.00 m²</strong>
+          </div>
+        </div>
+
+        <div id="cr-error" style="color: #dc2626; font-size: 12px"></div>
+
+        <div class="inline-row" style="justify-content: flex-end">
+          <button id="btn-cancel-room-modal" type="button" class="btn">Huỷ</button>
+          <button id="btn-confirm-create-room" type="button" class="btn btn-primary">
+            Tạo phòng 3D
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- THANH HƯỚNG DẪN SỬ DỤNG RIÊNG (SLIDE-OVER BAR) -->
+    <aside id="guide-bar" class="guide-bar" hidden aria-label="Hướng dẫn sử dụng">
+      <div class="guide-head">
+        <h2>Hướng Dẫn Sử Dụng</h2>
+        <button id="btn-close-guide" type="button" class="btn btn-sm">✕ Đóng</button>
+      </div>
+
+      <div class="guide-block">
+        <h3>1. Tạo phòng &amp; Quản lý phòng Server</h3>
+        <ul>
+          <li>Bấm <strong>+ Tạo phòng mới</strong> (hoặc <strong>Đổi cỡ phòng</strong>) để nhập chiều Rộng × Sâu × Cao tuỳ chọn cho phòng chữ nhật hoặc chữ L.</li>
+          <li>Các phòng đã lưu nằm ở mục <strong>Phòng Trên Server</strong>; bấm nút <strong>Xoá</strong> cạnh tên phòng để gỡ khỏi máy chủ.</li>
+        </ul>
+      </div>
+
+      <div class="guide-block">
+        <h3>2. Thiết kế &amp; Bố trí Nội thất 3D</h3>
+        <ul>
+          <li>Bấm vào món đồ trong <strong>Thư viện Nội thất</strong> để đặt vào phòng.</li>
+          <li>Chuột trái kéo tay cầm để di chuyển/xoay; giữ chuột trái ngoài khoảng trống để xoay góc nhìn, cuộn chuột để thu phóng.</li>
+          <li>Bật <strong>Tường tự ẩn</strong> để tự làm mờ tường chắn góc nhìn; đổi chất liệu mặt sàn ngay trên thanh công cụ giữa.</li>
+          <li>Chỉnh chính xác toạ độ, kích thước, góc xoay ở bảng <strong>Thuộc tính Đồ vật</strong> bên phải.</li>
+        </ul>
+      </div>
+
+      <div class="guide-block">
+        <h3>3. Video, Ảnh &amp; Mô phỏng phòng 3D</h3>
+        <ul>
+          <li>Mở tab <strong>Video &amp; Ảnh</strong> để kéo thả ảnh chụp và video văn phòng; bấm <strong>Tách khung hình</strong> để trích thêm khung nét từ video mà vẫn giữ nguyên các ảnh đã tải.</li>
+          <li>Bấm <strong>✨ Dựng phòng 3D từ Ảnh / Video →</strong> để tự động tái tạo mặt bằng, tường, cửa, đám mây điểm màu và nội thất 3D sang mục <strong>Thiết kế 3D</strong>.</li>
+          <li>Dùng nút <strong>Lưu Server</strong>, <strong>Tải JSON</strong> hoặc <strong>Xuất .GLB</strong> trên góc phải để lưu kết quả.</li>
+        </ul>
+      </div>
+
+      <div class="guide-block">
+        <h3>4. Phím tắt nhanh</h3>
+        <div class="kbd-grid">
+          <kbd>G</kbd><span>Chế độ Di chuyển đồ vật</span>
+          <kbd>R</kbd><span>Chế độ Xoay đồ vật</span>
+          <kbd>M</kbd><span>Thước đo khoảng cách 2 điểm trên sàn</span>
+          <kbd>Ctrl + D</kbd><span>Nhân bản đồ vật đang chọn</span>
+          <kbd>Ctrl + Z</kbd><span>Hoàn tác (tối đa 50 bước)</span>
+          <kbd>Ctrl + Y</kbd><span>Làm lại bước vừa hoàn tác</span>
+          <kbd>Delete</kbd><span>Xoá đồ vật đang chọn</span>
+          <kbd>Esc</kbd><span>Bỏ chọn / Thoát thước đo / Đóng hộp thoại</span>
+        </div>
+      </div>
+    </aside>
+
+    <div id="toast" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

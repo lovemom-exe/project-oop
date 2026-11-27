@@ -1,0 +1,120 @@
+{
+  "version": "0.1",
+  "units": "meter",
+  "up_axis": "z",
+  "room": {
+    "height": 2.85,
+    "floor_polygon": [
+      [0.0, 0.0],
+      [6.4, 0.0],
+      [6.4, 4.2],
+      [0.0, 4.2]
+    ],
+    "walls": [
+      { "id": "w0", "start": [0.0, 0.0], "end": [6.4, 0.0], "thickness": 0.12 },
+      { "id": "w1", "start": [6.4, 0.0], "end": [6.4, 4.2], "thickness": 0.12 },
+      { "id": "w2", "start": [6.4, 4.2], "end": [0.0, 4.2], "thickness": 0.12 },
+      { "id": "w3", "start": [0.0, 4.2], "end": [0.0, 0.0], "thickness": 0.12 }
+    ],
+    "openings": [
+      { "id": "d0", "type": "door", "wall": "w0", "offset": 0.7, "width": 0.95, "height": 2.1, "sill": 0.0 },
+      { "id": "win0", "type": "window", "wall": "w2", "offset": 1.2, "width": 3.8, "height": 1.35, "sill": 0.85 }
+    ]
+  },
+  "objects": [
+    {
+      "id": "o0",
+      "category": "table",
+      "center": [3.2, 2.1, 0.375],
+      "size": [2.4, 1.1, 0.75],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o1",
+      "category": "chair",
+      "center": [2.45, 1.22, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o2",
+      "category": "chair",
+      "center": [3.2, 1.22, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o3",
+      "category": "chair",
+      "center": [3.95, 1.22, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o4",
+      "category": "chair",
+      "center": [2.45, 2.98, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 180,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o5",
+      "category": "chair",
+      "center": [3.2, 2.98, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 180,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o6",
+      "category": "chair",
+      "center": [3.95, 2.98, 0.45],
+      "size": [0.58, 0.58, 0.9],
+      "yaw_deg": 180,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o7",
+      "category": "whiteboard",
+      "center": [5.85, 2.1, 0.875],
+      "size": [0.45, 1.5, 1.75],
+      "yaw_deg": 180,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o8",
+      "category": "cabinet",
+      "center": [0.42, 2.5, 0.9],
+      "size": [0.5, 1.2, 1.8],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o9",
+      "category": "plant",
+      "center": [5.85, 3.65, 0.575],
+      "size": [0.48, 0.48, 1.15],
+      "yaw_deg": 0,
+      "asset": null,
+      "confidence": 1.0
+    }
+  ],
+  "provenance": {
+    "source": "preset_meeting_room",
+    "layout": "axis_aligned_box"
+  }
+}

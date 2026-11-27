@@ -1,0 +1,186 @@
+{
+  "version": "0.1",
+  "units": "meter",
+  "up_axis": "z",
+  "room": {
+    "height": 2.7,
+    "floor_polygon": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        5.2,
+        0.0
+      ],
+      [
+        5.2,
+        3.8
+      ],
+      [
+        0.0,
+        3.8
+      ]
+    ],
+    "walls": [
+      {
+        "id": "w0",
+        "start": [
+          0.0,
+          0.0
+        ],
+        "end": [
+          5.2,
+          0.0
+        ],
+        "thickness": 0.1
+      },
+      {
+        "id": "w1",
+        "start": [
+          5.2,
+          0.0
+        ],
+        "end": [
+          5.2,
+          3.8
+        ],
+        "thickness": 0.1
+      },
+      {
+        "id": "w2",
+        "start": [
+          5.2,
+          3.8
+        ],
+        "end": [
+          0.0,
+          3.8
+        ],
+        "thickness": 0.1
+      },
+      {
+        "id": "w3",
+        "start": [
+          0.0,
+          3.8
+        ],
+        "end": [
+          0.0,
+          0.0
+        ],
+        "thickness": 0.1
+      }
+    ],
+    "openings": []
+  },
+  "objects": [
+    {
+      "id": "o0",
+      "category": "desk",
+      "center": [
+        1.2,
+        0.6,
+        0.375
+      ],
+      "size": [
+        1.4,
+        0.7,
+        0.75
+      ],
+      "yaw_deg": 0.0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o1",
+      "category": "chair",
+      "center": [
+        1.2,
+        1.25,
+        0.45
+      ],
+      "size": [
+        0.55,
+        0.55,
+        0.9
+      ],
+      "yaw_deg": 180.0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o2",
+      "category": "desk",
+      "center": [
+        3.8,
+        0.6,
+        0.375
+      ],
+      "size": [
+        1.4,
+        0.7,
+        0.75
+      ],
+      "yaw_deg": 0.0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o3",
+      "category": "chair",
+      "center": [
+        3.8,
+        1.25,
+        0.45
+      ],
+      "size": [
+        0.55,
+        0.55,
+        0.9
+      ],
+      "yaw_deg": 165.0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o4",
+      "category": "cabinet",
+      "center": [
+        4.85,
+        3.2,
+        0.9
+      ],
+      "size": [
+        0.5,
+        1.0,
+        1.8
+      ],
+      "yaw_deg": 0.0,
+      "asset": null,
+      "confidence": 1.0
+    },
+    {
+      "id": "o5",
+      "category": "sofa",
+      "center": [
+        1.5,
+        3.3,
+        0.4
+      ],
+      "size": [
+        2.0,
+        0.85,
+        0.8
+      ],
+      "yaw_deg": 0.0,
+      "asset": null,
+      "confidence": 1.0
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "seed": 0,
+    "noise_std": 0.005
+  }
+}
