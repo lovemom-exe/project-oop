@@ -1,0 +1,33 @@
+# Phụ thuộc Node.js & bản build tạm
+node_modules/
+editor/node_modules/
+dist/
+editor/dist/
+
+# Dữ liệu cảnh, video tải lên & tệp nhị phân 3D sinh ra khi chạy
+data/
+outputs/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.ply
+*.glb
+*.npz
+
+# Python cache & môi trường ảo
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Biến môi trường & cấu hình IDE / Hệ điều hành
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
