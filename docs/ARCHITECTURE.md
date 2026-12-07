@@ -78,6 +78,11 @@ classDiagram
   class SceneExporter {
     <<abstract>>
     +export(Scene, path)
+    +render(Scene)* bytes
+  }
+  class FloorplanExporter {
+    <<abstract>>
+    +pixels_per_meter
   }
   Pipeline o-- Reconstructor
   Pipeline o-- ScaleEstimator
@@ -99,6 +104,9 @@ classDiagram
   AssetMatcher <|-- CategoryAssetMatcher
   SceneExporter <|-- JsonExporter
   SceneExporter <|-- GltfExporter
+  SceneExporter <|-- FloorplanExporter
+  FloorplanExporter <|-- FloorplanSvgExporter
+  FloorplanExporter <|-- FloorplanPngExporter
 ```
 
 Lớp dữ liệu (gói `core/`, dùng chung, sửa phải báo người còn lại):
@@ -152,7 +160,7 @@ classDiagram
   Pose ..> Similarity : apply_to_pose()
 ```
 
-## Trạng thái cài đặt (13/11/2026)
+## Trạng thái cài đặt (17/11/2026)
 
 | Lớp | Trạng thái | Kiểm thử |
 | --- | --- | --- |
@@ -162,8 +170,46 @@ classDiagram
 | `MapAnythingReconstructor` | Xong, chưa chạy trên dữ liệu thật | Cần GPU, chạy bằng notebook |
 | `ManualDistanceScaleEstimator`, `IdentityAligner`, `AxisAlignedBoxLayoutEstimator` | Xong | `tests/test_pipeline.py` |
 | `JsonExporter`, `GltfExporter` | Xong | `tests/test_pipeline.py` |
-| `ColmapReconstructor`, `ArucoScaleEstimator`, `ManhattanAligner` | Còn trống (A) | — |
-| `PlaneFitLayoutEstimator` | Còn trống (B) | — |
+| `ColmapReconstructor`, `ArucoScaleEstimator` | Còn trống (A) | — |
+| `ManhattanAligner`, `PlaneRansac` | Có | `tests/test_manhattan.py`, `tests/test_ransac.py` |
+| `PlaneFitLayoutEstimator` | Có, phòng chữ nhật/chữ L | `tests/test_plane_fit.py` |
 | `MaskLiftingDetector` | Còn trống (A: 5a, B: 5b) | — |
 
 Lớp "còn trống" báo `NotImplementedError` và có gợi ý thuật toán trong docstring.
+
+## Cập nhật T06 (17/11/2026)
+
+- `PlaneRansac`, `ManhattanAligner`, `PlaneFitLayoutEstimator`: đã cài, kiểm thử phòng
+  chữ nhật/chữ L có nhiễu và đồ đạc. Hướng lên lấy từ vector hoặc camera nếu có.
+- `FloorplanSvgExporter`, `FloorplanPngExporter` cùng giao diện `SceneExporter`.
+  Mọi exporter dùng chung `Scene`, không thay lược đồ 0.1; GLB vẫn đổi Y-up tại exporter.
+- `Pipeline.import_cloud`: đọc PLY, đổi đơn vị rồi căn hệ phòng; `floorplan` CLI xuất
+  SVG/PNG/JSON, tuỳ chọn GLB. `build --formats 2d` bỏ bước GLB.
+- `SceneInputPreparer`, `DatasetDownloader`: chọn ảnh màu và tải nguồn có metadata/hash.
+- `NotebookJob`: API chung Kaggle/Colab, dùng lại recon khi cấu hình không đổi, gói cả
+  ảnh đã chọn và kết quả. `metric_scale_verified=false` chỉ rõ số đo chưa kiểm chứng.
+- `ArucoScaleEstimator`, `MaskLiftingDetector`, COLMAP vẫn chưa cài. 3D đồ vật chỉnh
+  sửa được dùng schema hiện có, nhưng chưa có detector để tạo đồ vật từ dữ liệu thật.
+
+## Cập nhật T08 (25/11/2026): chia module, không đổi hành vi
+
+- `SceneExporter` theo mẫu Template Method: `export()` kiểm tra cảnh, tạo thư mục, ghi file; lớp con chỉ
+  cài `render()` trả về byte. `default_exporters()` là chỗ duy nhất liệt kê bộ xuất chuẩn.
+- `scene_dir.py` giữ đường dẫn thư mục cảnh; `inputs.py` chọn ảnh màu; `datasets.py` chỉ tải dữ liệu;
+  `files.py` là tiện ích file.
+
+| Gói web | Việc |
+| --- | --- |
+| `web/uploads.py` | Định dạng được nhận, tên file an toàn, đọc multipart |
+| `web/store.py` | `JobStore`: job và file trong SQLite |
+| `web/app.py` | `WebApplication`: tạo job, chạy pipeline, trả JSON và artefact |
+| `web/server.py` | HTTP và dòng lệnh `python -m office3d.web` |
+
+| Trình chỉnh sửa | Việc |
+| --- | --- |
+| `layout.js` | Đọc/ghi lược đồ 0.1, đổi trục, giữ đồ trong phòng |
+| `scene-view.js` | Dựng phòng và đồ vật bằng three.js |
+| `viewport.js` | Renderer, camera, tay cầm chỉnh sửa, chọn bằng chuột |
+| `api.js` | Gọi API, theo dõi job tới khi dừng |
+| `files.js`, `panels.js`, `pipeline-status.js` | Hàng đợi file, bảng thông tin, tiến trình 5 bước |
+| `main.js` | Nối sự kiện giao diện với các module trên |

@@ -92,11 +92,14 @@ def test_cli_synth_build_evaluate(tmp_path, capsys):
     assert "sai" in out and "KHÔNG ĐẠT" not in out
 
 
-def test_unimplemented_steps_fail_clearly(tmp_path):
-    with pytest.raises(SystemExit) as exc:
-        main(["synth", str(tmp_path)])
-        main(["build", str(tmp_path), "--layout", "plane"])
-    assert exc.value.code == 2
+def test_implemented_plane_layout_cli_meets_room_gate(tmp_path):
+    main(["synth", str(tmp_path)])
+    main(["build", str(tmp_path), "--layout", "plane"])
+    room = load_scene(tmp_path / "layout.json").room
+    truth = load_scene(tmp_path / "ground_truth.json").room
+    assert compare_rooms(room, truth).max_relative < 0.01
+    assert (tmp_path / "floorplan.svg").is_file()
+    assert (tmp_path / "floorplan.png").is_file()
 
 
 def test_point_cloud_ply_roundtrip(tmp_path):

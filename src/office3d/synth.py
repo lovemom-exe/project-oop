@@ -11,8 +11,16 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from office3d.core import FurnitureItem, OrientedBox, PointCloud, Room, Scene, Similarity
-from office3d.core.geometry import rotation_z
+from office3d.core import (
+    FurnitureItem,
+    OrientedBox,
+    PointCloud,
+    Room,
+    Scene,
+    Similarity,
+    rotation_z,
+    walls_from_polygon,
+)
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,12 @@ def _sample_box(box: OrientedBox, spacing: float) -> np.ndarray:
     return local @ rotation_z(box.yaw).T + box.center
 
 
+def _furniture_item(index: int, spec: FurnitureSpec) -> FurnitureItem:
+    center = np.array([*spec.center_xy, spec.size[2] / 2])
+    box = OrientedBox(center, np.array(spec.size), math.radians(spec.yaw_deg))
+    return FurnitureItem(f"o{index}", spec.category, box)
+
+
 def make_synthetic_room(spec: SyntheticRoomSpec = SyntheticRoomSpec()) -> tuple[PointCloud, Scene]:
     """Trả về (đám mây điểm trong hệ phòng, cảnh đáp án)."""
     rng = np.random.default_rng(spec.seed)
@@ -86,10 +100,9 @@ def make_synthetic_room(spec: SyntheticRoomSpec = SyntheticRoomSpec()) -> tuple[
         parts.append(pts)
         colors.append(np.tile(color, (len(pts), 1)))
     for i, f in enumerate(spec.furniture):
-        center = np.array([*f.center_xy, f.size[2] / 2])
-        box = OrientedBox(center, np.array(f.size), math.radians(f.yaw_deg))
-        items.append(FurnitureItem(f"o{i}", f.category, box))
-        pts = _sample_box(box, s)
+        item = _furniture_item(i, f)
+        items.append(item)
+        pts = _sample_box(item.box, s)
         parts.append(pts)
         colors.append(np.tile(rng.uniform(0.2, 0.7, 3), (len(pts), 1)))
     points = np.vstack(parts)
@@ -123,3 +136,39 @@ def scramble(cloud: PointCloud, seed: int = 0) -> tuple[PointCloud, Similarity]:
     """Giả lập đầu ra SfM: trả về đám mây đã bị biến đổi và phép biến đổi đã dùng."""
     transform = random_similarity(np.random.default_rng(seed))
     return cloud.transformed(transform), transform
+
+
+def make_l_shaped_room(
+    seed: int = 0, spacing: float = 0.03, noise_std: float = 0.005
+) -> tuple[PointCloud, Scene]:
+    """Phòng chữ L có đáp án, đồ đạc ở hai nhánh và nhiễu có seed."""
+    from shapely import contains_xy
+    from shapely.geometry import Polygon
+
+    rng = np.random.default_rng(seed)
+    polygon = [(0, 0), (5.2, 0), (5.2, 2.0), (2.4, 2.0), (2.4, 3.8), (0, 3.8)]
+    height = 2.7
+    x, y = np.meshgrid(
+        np.arange(0, 5.2 + spacing / 2, spacing), np.arange(0, 3.8 + spacing / 2, spacing)
+    )
+    xy = np.column_stack([x.ravel(), y.ravel()])
+    xy = xy[contains_xy(Polygon(polygon).buffer(1e-8), xy)]
+    parts = [np.column_stack([xy, np.full(len(xy), z)]) for z in (0, height)]
+    for start, end in zip(polygon, polygon[1:] + polygon[:1], strict=True):
+        origin = np.array([*start, 0.0])
+        direction = np.array([end[0] - start[0], end[1] - start[1], 0.0])
+        parts.append(_sample_rect(origin, direction, np.array([0, 0, height]), spacing))
+    furniture = (
+        DEFAULT_FURNITURE[0],
+        DEFAULT_FURNITURE[1],
+        FurnitureSpec("cabinet", (1.0, 3.1), (0.6, 0.8, 1.8)),
+    )
+    items = [_furniture_item(index, spec) for index, spec in enumerate(furniture)]
+    parts.extend(_sample_box(item.box, spacing) for item in items)
+    points = np.vstack(parts)
+    points += rng.normal(0, noise_std, points.shape)
+    return PointCloud(points), Scene(
+        Room(height, polygon, walls_from_polygon(polygon)),
+        items,
+        {"source": "synthetic_l", "seed": seed},
+    )

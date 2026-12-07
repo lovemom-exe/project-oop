@@ -49,26 +49,39 @@ def _placement(center: np.ndarray, yaw: float) -> np.ndarray:
     return m
 
 
+def wall_direction(wall: Wall) -> np.ndarray:
+    """Vector đơn vị (x, y) từ đầu đến cuối tường; bên trái là phía trong phòng."""
+    return (np.asarray(wall.end) - np.asarray(wall.start)) / wall.length
+
+
 class SceneExporter(ABC):
+    """Template Method: `export` kiểm tra cảnh rồi ghi file, lớp con chỉ cài `render`."""
+
     filename: str
 
     @abstractmethod
-    def export(self, scene: Scene, path: str | Path) -> Path: ...
+    def render(self, scene: Scene) -> bytes:
+        """Nội dung file của một cảnh đã hợp lệ."""
+
+    def export(self, scene: Scene, path: str | Path) -> Path:
+        scene.validate()
+        content = self.render(scene)
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
 
 
 class JsonExporter(SceneExporter):
     filename = "layout.json"
 
-    def export(self, scene: Scene, path: str | Path) -> Path:
-        scene.validate()
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(scene.to_dict(), indent=2, ensure_ascii=False) + "\n")
-        return path
+    def render(self, scene: Scene) -> bytes:
+        text = json.dumps(scene.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        return text.encode("utf-8")
 
 
 def load_scene(path: str | Path) -> Scene:
-    return Scene.from_dict(json.loads(Path(path).read_text()))
+    return Scene.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 class GltfExporter(SceneExporter):
@@ -106,12 +119,8 @@ class GltfExporter(SceneExporter):
                 self._add(out, box, f"{item.id}_{item.category}", category_color(item.category))
         return out
 
-    def export(self, scene: Scene, path: str | Path) -> Path:
-        scene.validate()
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(self.build(scene).export(file_type="glb"))
-        return path
+    def render(self, scene: Scene) -> bytes:
+        return self.build(scene).export(file_type="glb")
 
     @staticmethod
     def _add(out: trimesh.Scene, mesh: trimesh.Trimesh, name: str, color) -> None:
@@ -123,7 +132,7 @@ class GltfExporter(SceneExporter):
     @staticmethod
     def _wall_mesh(wall: Wall, height: float) -> trimesh.Trimesh:
         start, end = np.asarray(wall.start), np.asarray(wall.end)
-        direction = (end - start) / wall.length
+        direction = wall_direction(wall)
         outward = np.array([direction[1], -direction[0]])  # đa giác ngược chiều kim đồng hồ
         mid = (start + end) / 2 + outward * wall.thickness / 2
         yaw = float(np.arctan2(direction[1], direction[0]))
@@ -133,10 +142,13 @@ class GltfExporter(SceneExporter):
 
     @staticmethod
     def _opening_mesh(opening: Opening, wall: Wall) -> trimesh.Trimesh:
-        start, end = np.asarray(wall.start), np.asarray(wall.end)
-        direction = (end - start) / wall.length
+        direction = wall_direction(wall)
         inward = np.array([-direction[1], direction[0]])
-        xy = start + direction * (opening.offset + opening.width / 2) + inward * 0.01
+        xy = (
+            np.asarray(wall.start)
+            + direction * (opening.offset + opening.width / 2)
+            + inward * 0.01
+        )
         center = [*xy, opening.sill + opening.height / 2]
         yaw = float(np.arctan2(direction[1], direction[0]))
         extents = [opening.width, 0.02, opening.height]

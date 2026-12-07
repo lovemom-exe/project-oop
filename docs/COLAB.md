@@ -1,42 +1,33 @@
-# Chạy các bước cần GPU trên Google Colab
+# Chạy trên Google Colab
 
-Chỉ bước 2 (MapAnything) và 5a (phân vùng ảnh) cần GPU. Notebook chỉ là lớp vỏ gọi code trong `src/office3d`;
-không viết logic trong notebook.
+Notebook: [01_reconstruct_colab.ipynb](../notebooks/01_reconstruct_colab.ipynb).
+Notebook gọi cùng `NotebookJob` như Kaggle; không có thuật toán riêng trong notebook.
 
-## Chuẩn bị một lần
+1. Build `uv build --wheel` từ working tree chứa T06.
+2. Chép wheel và `office3_rgb30.zip` (hoặc video/thư mục RGB/PLY) lên `MyDrive/office3d/`.
+3. Upload notebook lên Colab. Runtime → Change runtime type → GPU cho đầu vào RGB/video.
+4. Mount Drive trong notebook, sửa INPUT_PATH và WHEEL_PATH, SCENE_NAME.
+5. Chạy lần lượt các ô. Mặc định 30 ảnh, checkpoint `facebook/map-anything-apache`.
+6. Xem SVG và tải `<SCENE_NAME>_recon.zip`, hoặc lấy trực tiếp trong Drive.
 
-1. **GitHub token.** Repo đang để private. Tạo fine-grained token tại GitHub → Settings → Developer settings,
-   chỉ cho repo `project-oop`, quyền *Contents: Read-only*. Trong Colab, mở biểu tượng chìa khoá
-   (Secrets) bên trái, thêm secret tên `GITHUB_TOKEN`, bật quyền truy cập cho notebook.
-   Không dán token vào ô code.
-2. **Thư mục Drive.** Tạo `MyDrive/office3d/scenes/`. Trọng số mô hình được lưu ở `MyDrive/office3d/hf_cache`
-   để không tải lại mỗi phiên.
+Đầu ra lưu trong `MyDrive/office3d/scenes/<SCENE_NAME>/`. Chạy lại cùng cấu hình dùng lại
+kết quả tái tạo; đổi cấu hình thì FORCE=True hoặc dùng tên cảnh khác.
+Nếu bước tái tạo hoặc căn trục của lượt FORCE=True bị ngắt, đặt FORCE=False để tiếp
+tục bước chưa hoàn tất sau khi ảnh đã chuẩn bị xong.
+Thay ảnh trong thư mục con cũng làm cache không còn hợp lệ; số liệu suy luận gốc
+được giữ khi đọc checkpoint. Chi tiết: [FLOORPLAN.md](FLOORPLAN.md).
+PLY chỉ cần CPU, cài dependency lõi. EXPORT_GLB=True xuất thêm mô hình 3D cùng Scene.
+Tỉ lệ từ model chưa được kiểm chứng; chưa triển khai detector đồ vật.
 
-## Chạy
+Wheel là cách chính, không cần token. Cách phụ từ repo private: secret GITHUB_TOKEN,
+Contents: Read-only, INSTALL_METHOD="github", GIT_REF đúng nhánh đã duyệt.
+Không dán token vào ô code. MapAnything ghim opencv-python-headless==4.10.0.84;
+không cài thêm OpenCV khác. Mất VRAM: giảm N_IMAGES, khởi động lại runtime rồi chạy lại.
 
-1. Mở `notebooks/01_reconstruct_colab.ipynb` trong Colab (File → Open notebook → GitHub, hoặc tải lên).
-2. Runtime → Change runtime type → **T4 GPU**.
-3. Sửa `SCENE_NAME` cho đúng thư mục cảnh, rồi chạy lần lượt từng ô.
-4. Ô MapAnything in ra số ảnh, thời gian, VRAM đỉnh. Chép kết quả vào `docs/report/experiments.md`.
+Theo [FAQ chính thức](https://research.google.com/colaboratory/faq.html), GPU và quota
+thay đổi, không được đảm bảo; runtime miễn phí có thể chạy tối đa 12 giờ tuỳ tình trạng
+và cách sử dụng. Không dùng thời gian này như cam kết cho một lượt suy luận.
 
-Bắt đầu với `N_IMAGES = 50`, rồi tăng 100, 150, 200 cho đến khi hết bộ nhớ. Số ảnh lớn nhất chạy được
-trên T4 quyết định cách quay các phòng tiếp theo.
-
-## Khi gặp lỗi
-
-| Lỗi | Cách xử lý |
-| --- | --- |
-| `CUDA out of memory` | Giảm `N_IMAGES`; giữ `minibatch_size=1`; Runtime → Restart rồi chạy lại |
-| Không cấp được GPU | Chờ vài giờ, hoặc chạy cùng notebook trên Kaggle Notebooks (cũng có GPU miễn phí, có hạn mức theo tuần) |
-| `git clone` báo 403 hoặc hỏi mật khẩu | Kiểm tra secret `GITHUB_TOKEN` đã bật cho notebook và token còn hạn |
-| Phiên bị ngắt giữa chừng | Chạy lại từ đầu: các bước đã có kết quả trên Drive sẽ được bỏ qua |
-| Xung đột phiên bản OpenCV | MapAnything ghim `opencv-python-headless==4.10.0.84`; đừng cài thêm bản OpenCV khác |
-
-## Mang kết quả về laptop
-
-Tải `recon/`, `points_metric.ply`, `to_room.json` từ Drive về `data/scenes/<tên-phòng>/`, rồi:
-
-```bash
-uv run office3d build data/scenes/<tên-phòng>
-uv run office3d evaluate data/scenes/<tên-phòng>/layout.json data/scenes/<tên-phòng>/ground_truth.json
-```
+Nguồn dữ liệu và giấy phép: [DATASETS.md](DATASETS.md).
+Cách chạy phần CPU và xuất mặt bằng: [FLOORPLAN.md](FLOORPLAN.md).
+Chưa chạy notebook trên dịch vụ Colab trong T06.

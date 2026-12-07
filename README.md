@@ -26,6 +26,39 @@ Mã nguồn dùng giấy phép MIT (`LICENSE`). Mọi thư viện, repo và tr�
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Quy ước làm việc nhóm |
 | [docs/report/](docs/report/README.md) | Báo cáo, mỗi chương một file, và nhật ký thực nghiệm |
 
+## Mặt bằng 2D (T06)
+
+Ưu tiên xuất mặt bằng SVG/PNG và `layout.json` chung cho 3D. Căn Manhattan và khớp
+phòng chữ nhật/chữ L đã có kiểm thử tổng hợp; dữ liệu thật cần kiểm chứng riêng.
+
+```bash
+.venv/bin/office3d synth data/scenes/synth
+.venv/bin/office3d build data/scenes/synth --layout plane --formats 2d
+.venv/bin/office3d download-data data/raw/bundlefusion --sample
+.venv/bin/office3d floorplan data/scenes/office3 --input data/raw/bundlefusion/office3_points.ply --glb
+```
+
+Notebook [Kaggle](notebooks/02_reconstruct_kaggle.ipynb) và
+[Colab](notebooks/01_reconstruct_colab.ipynb) nhận ảnh/video/ZIP/PLY, lưu từng bước và
+đóng gói kết quả. Build wheel bằng `uv build --wheel` để chạy đúng code trên dịch vụ GPU.
+Xem [FLOORPLAN.md](docs/FLOORPLAN.md), [KAGGLE.md](docs/KAGGLE.md),
+[DATASETS.md](docs/DATASETS.md). Chưa có nhận diện đồ vật hoặc kiểm chứng số đo từ model.
+
+## Web demo local (T07)
+
+Build editor và chạy API local để nhận dữ liệu, mở cảnh mẫu, xử lý PLY đã ở đơn vị mét, hoặc chỉnh sửa
+`layout.json`:
+
+```bash
+cd editor && npm run build
+cd .. && .venv/bin/python -m office3d.web --host 127.0.0.1 --port 8000
+```
+
+Mở `http://127.0.0.1:8000`. Video và ảnh được lưu theo job rồi đánh dấu `requires_gpu`; chạy notebook
+[Colab](notebooks/01_reconstruct_colab.ipynb) hoặc [Kaggle](notebooks/02_reconstruct_kaggle.ipynb)
+để tái tạo. Web local hiện chưa tự kết nối dịch vụ GPU. Dữ liệu và SQLite mặc định nằm dưới
+`outputs/web/` (đã bỏ qua trong git); dùng `--data-dir` để đổi vị trí.
+
 ## Cài đặt trên laptop (bước 3–8, không cần GPU)
 
 Cần [uv](https://docs.astral.sh/uv/) và Node.js 20 trở lên.
@@ -58,8 +91,8 @@ Xem tham số bằng `uv run office3d <lệnh> --help`.
 | --- | --- | --- | --- |
 | 1. Tách khung hình | `capture/` | A | Có |
 | 2. Tái tạo camera và điểm 3D | `reconstruct/` | A | MapAnything có lớp bọc; COLMAP còn trống |
-| 3. Tỉ lệ mét, căn trục phòng | `scale/` | A | Sinh và phát hiện marker có; nâng marker lên 3D và căn Manhattan còn trống |
-| 4. Bố cục phòng | `layout/` | B | Mốc so sánh hộp bao có; khớp mặt phẳng còn trống |
+| 3. Tỉ lệ mét, căn trục phòng | `scale/` | A | Sinh và phát hiện marker có; nâng marker lên 3D còn trống; căn Manhattan có |
+| 4. Bố cục phòng | `layout/` | B | Hộp bao và biên phòng Manhattan có kiểm thử tổng hợp |
 | 5a. Phân vùng ảnh | `objects/mask_lifting.py` | A | Còn trống |
 | 5b. Khớp hộp đồ vật 3D | `objects/mask_lifting.py` | B | Còn trống |
 | 6. Ghép asset nội thất | `objects/asset_matcher.py` | B | Bảng tra theo loại có; chưa có asset |

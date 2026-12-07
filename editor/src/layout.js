@@ -57,6 +57,15 @@ export function normalizeDegrees(deg) {
   return d > 180 ? d - 360 : d;
 }
 
+// Chỉ cập nhật vị trí trên sàn; chiều cao tâm giữ nguyên khi kéo hoặc xoay.
+export function updateItemFromThree(item, position, yawRadians, room) {
+  const [x, y] = threeToRoom(position);
+  item.center[0] = x;
+  item.center[1] = y;
+  item.yaw_deg = Math.round(normalizeDegrees(yawRadians * (180 / Math.PI)) * 100) / 100;
+  return clampToRoom(item, room);
+}
+
 export function serializeLayout(data) {
   return `${JSON.stringify(data, null, 2)}\n`;
 }
