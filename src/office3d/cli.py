@@ -9,6 +9,24 @@ import time
 from pathlib import Path
 
 
+def _make_layout(name: str):
+    from office3d.layout import AxisAlignedBoxLayoutEstimator, PlaneFitLayoutEstimator
+
+    return AxisAlignedBoxLayoutEstimator() if name == "box" else PlaneFitLayoutEstimator()
+
+
+def _make_aligner(name: str, up_hint: list[float] | None = None):
+    from office3d.scale import IdentityAligner, ManhattanAligner
+
+    return IdentityAligner() if name == "identity" else ManhattanAligner(up_hint=up_hint)
+
+
+def _make_scale(name: str, marker_side_m: float):
+    from office3d.scale import ArucoScaleEstimator, ModelMetricScaleEstimator
+
+    return ModelMetricScaleEstimator() if name == "model" else ArucoScaleEstimator(marker_side_m)
+
+
 def _cmd_frames(args: argparse.Namespace) -> None:
     from office3d.capture import extract_frames
 
@@ -39,12 +57,11 @@ def _cmd_synth(args: argparse.Namespace) -> None:
 
 
 def _cmd_reconstruct(args: argparse.Namespace) -> None:
-    from office3d.layout import AxisAlignedBoxLayoutEstimator
     from office3d.pipeline import Pipeline, SceneDir
     from office3d.reconstruct import MapAnythingReconstructor
 
     pipeline = Pipeline(
-        AxisAlignedBoxLayoutEstimator(),
+        _make_layout("box"),
         reconstructor=MapAnythingReconstructor(model_id=args.model, minibatch_size=args.minibatch),
     )
     start = time.perf_counter()
@@ -56,23 +73,14 @@ def _cmd_reconstruct(args: argparse.Namespace) -> None:
 
 
 def _cmd_align(args: argparse.Namespace) -> None:
-    from office3d.layout import AxisAlignedBoxLayoutEstimator
     from office3d.pipeline import Pipeline, SceneDir
     from office3d.reconstruct import Reconstruction
-    from office3d.scale import (
-        ArucoScaleEstimator,
-        IdentityAligner,
-        ManhattanAligner,
-        ModelMetricScaleEstimator,
-    )
 
-    scale = (
-        ModelMetricScaleEstimator()
-        if args.scale == "model"
-        else ArucoScaleEstimator(args.marker_side_m)
+    pipeline = Pipeline(
+        _make_layout("box"),
+        scale_estimator=_make_scale(args.scale, args.marker_side_m),
+        aligner=_make_aligner(args.aligner),
     )
-    aligner = IdentityAligner() if args.aligner == "identity" else ManhattanAligner()
-    pipeline = Pipeline(AxisAlignedBoxLayoutEstimator(), scale_estimator=scale, aligner=aligner)
     sd = SceneDir(args.scene_dir)
     cloud, transform = pipeline.to_room_frame(sd, Reconstruction.load(sd.recon), force=True)
     lo, hi = cloud.bounds(0.5)
@@ -80,15 +88,50 @@ def _cmd_align(args: argparse.Namespace) -> None:
 
 
 def _cmd_build(args: argparse.Namespace) -> None:
-    from office3d.export import GltfExporter, JsonExporter
-    from office3d.layout import AxisAlignedBoxLayoutEstimator, PlaneFitLayoutEstimator
+    from office3d.export import default_exporters
     from office3d.pipeline import Pipeline, SceneDir
 
-    layout = AxisAlignedBoxLayoutEstimator() if args.layout == "box" else PlaneFitLayoutEstimator()
-    exporters = [JsonExporter(), GltfExporter(asset_root=args.assets)]
-    scene = Pipeline(layout, exporters=exporters).run_from_metric_cloud(SceneDir(args.scene_dir))
+    exporters = default_exporters(glb=args.formats != "2d", asset_root=args.assets)
+    pipeline = Pipeline(_make_layout(args.layout), exporters=exporters)
+    scene = pipeline.run_from_metric_cloud(SceneDir(args.scene_dir))
     x, y, z = scene.room.dimensions()
     print(f"Phòng {x:.3f} x {y:.3f} x {z:.3f} m, {len(scene.objects)} đồ vật")
+
+
+def _cmd_floorplan(args: argparse.Namespace) -> None:
+    from office3d.export import default_exporters, load_scene
+    from office3d.pipeline import Pipeline, SceneDir
+
+    sd = SceneDir(args.scene_dir)
+    sd.root.mkdir(parents=True, exist_ok=True)
+    pipeline = Pipeline(
+        _make_layout("plane"),
+        aligner=None if args.layout_json else _make_aligner(args.aligner, args.up),
+        exporters=default_exporters(args.glb, args.pixels_per_meter),
+    )
+    if args.layout_json:
+        scene = load_scene(args.layout_json)
+        pipeline.export(scene, sd)
+    else:
+        if args.input:
+            pipeline.import_cloud(sd, args.input, args.scale_factor)
+        scene = pipeline.run_from_metric_cloud(sd)
+    print(f"Mặt bằng: {scene.room.area:.3f} m2, {len(scene.room.walls)} tường")
+    print(f"  {sd.floorplan_svg}\n  {sd.floorplan_png}\n  {sd.layout}")
+    if not scene.objects:
+        print("Chưa phát hiện đồ vật; mặt bằng hiện chỉ có cấu trúc phòng.")
+
+
+def _cmd_download(args: argparse.Namespace) -> None:
+    from office3d.datasets import BUNDLEFUSION_OFFICE3, DatasetDownloader
+
+    if args.sample:
+        print(DatasetDownloader().sample(args.out, args.max_images))
+        return
+    files = BUNDLEFUSION_OFFICE3
+    if args.mesh_only:
+        files = tuple(source for source in files if source.name.endswith(".ply"))
+    print(DatasetDownloader().download(args.out, files))
 
 
 def _cmd_evaluate(args: argparse.Namespace) -> None:
@@ -156,7 +199,28 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("scene_dir", type=Path)
     s.add_argument("--layout", choices=["box", "plane"], default="box")
     s.add_argument("--assets", type=Path, default=None)
+    s.add_argument("--formats", choices=["2d", "all"], default="all")
     s.set_defaults(func=_cmd_build)
+
+    s = sub.add_parser("floorplan", help="xuất mặt bằng SVG/PNG/JSON, thêm GLB nếu cần")
+    s.add_argument("scene_dir", type=Path)
+    source = s.add_mutually_exclusive_group()
+    source.add_argument("--input", type=Path, help="PLY đầu vào, mặc định đơn vị mét")
+    source.add_argument("--layout-json", type=Path, help="vẽ từ layout đã có, giữ đồ vật")
+    s.add_argument("--scale-factor", type=float, default=1.0, help="đổi đơn vị PLY sang mét")
+    s.add_argument("--aligner", choices=["manhattan", "identity"], default="manhattan")
+    s.add_argument("--up", type=float, nargs=3, help="vector hướng lên trong hệ PLY đầu vào")
+    s.add_argument("--pixels-per-meter", type=float, default=120)
+    s.add_argument("--glb", action="store_true")
+    s.set_defaults(func=_cmd_floorplan)
+
+    s = sub.add_parser("download-data", help="tải BundleFusion office3 và ghi nguồn/hash")
+    s.add_argument("out", type=Path, nargs="?", default=Path("data/raw/bundlefusion"))
+    selection = s.add_mutually_exclusive_group()
+    selection.add_argument("--mesh-only", action="store_true")
+    selection.add_argument("--sample", action="store_true", help="chỉ lấy RGB mẫu và đỉnh 3D")
+    s.add_argument("--max-images", type=int, default=30)
+    s.set_defaults(func=_cmd_download)
 
     s = sub.add_parser("evaluate", help="so layout.json với đáp án")
     s.add_argument("layout", type=Path)

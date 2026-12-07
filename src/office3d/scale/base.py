@@ -27,7 +27,9 @@ class FrameAligner(ABC):
     name: str = "base"
 
     @abstractmethod
-    def align(self, cloud: PointCloud) -> Similarity: ...
+    def align(
+        self, cloud: PointCloud, reconstruction: Reconstruction | None = None
+    ) -> Similarity: ...
 
 
 class IdentityAligner(FrameAligner):
@@ -35,5 +37,5 @@ class IdentityAligner(FrameAligner):
 
     name = "identity"
 
-    def align(self, cloud: PointCloud) -> Similarity:
+    def align(self, cloud: PointCloud, reconstruction: Reconstruction | None = None) -> Similarity:
         return Similarity()

@@ -7,6 +7,7 @@ Cần cài extra `recon` và chạy trên GPU (Colab). Mặc định dùng check
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,10 @@ class MapAnythingReconstructor(Reconstructor):
         keep_depths: bool = True,
         seed: int = 0,
     ) -> None:
+        if max_points < 1 or not 0 <= confidence_percentile <= 100:
+            raise ValueError("max_points phải dương, confidence_percentile trong [0, 100]")
+        if minibatch_size is not None and minibatch_size < 1:
+            raise ValueError("minibatch_size phải dương")
         self.model_id = model_id
         self.device = device
         self.memory_efficient = memory_efficient
@@ -53,50 +58,78 @@ class MapAnythingReconstructor(Reconstructor):
 
         device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
         model = MapAnything.from_pretrained(self.model_id).to(device)
-        views = load_images([str(p) for p in image_paths])
+        images = load_images([str(p) for p in image_paths])
         with torch.no_grad():
             predictions = model.infer(
-                views,
+                images,
                 memory_efficient_inference=self.memory_efficient,
                 minibatch_size=self.minibatch_size,
-                use_amp=True,
+                use_amp=device.startswith("cuda"),
                 amp_dtype="bf16",
                 apply_mask=True,
                 mask_edges=True,
                 apply_confidence_mask=self.confidence_percentile > 0,
                 confidence_percentile=self.confidence_percentile,
             )
-
-        def np_(t) -> np.ndarray:
-            return t.detach().float().cpu().numpy()
-
-        poses, intrinsics, points, colors, depths, scales = [], [], [], [], [], []
-        for pred in predictions:
-            pts = np_(pred["pts3d"])[0]  # (H, W, 3), hệ thế giới
-            mask = np_(pred["mask"])[0, ..., 0] > 0.5
-            rgb = np_(pred["img_no_norm"])[0]
-            if rgb.max() > 1.5:
-                rgb = rgb / 255.0
-            h, w = pts.shape[:2]
-            intrinsics.append(Intrinsics.from_matrix(np_(pred["intrinsics"])[0], w, h))
-            poses.append(Pose(np_(pred["camera_poses"])[0]))
-            points.append(pts[mask])
-            colors.append(rgb[mask])
-            if self.keep_depths:
-                depths.append(np_(pred["depth_z"])[0, ..., 0])
-            scales.append(float(np_(pred["metric_scaling_factor"]).reshape(-1)[0]))
-
+        views = [_View.decode(prediction, self.keep_depths) for prediction in predictions]
         del model
         if device == "cuda":
             torch.cuda.empty_cache()
+        return self._assemble(image_paths, views)
 
-        cloud = PointCloud(np.vstack(points), np.clip(np.vstack(colors), 0, 1))
+    def _assemble(self, image_paths: list[Path], views: list[_View]) -> Reconstruction:
+        if not any(len(view.points) for view in views):
+            raise ValueError("mô hình không trả về điểm 3D hữu hạn; hãy kiểm tra ảnh đầu vào")
+        depths = [view.depth for view in views if view.depth is not None]
+        if len({depth.shape for depth in depths}) > 1:
+            raise ValueError("ảnh có tỉ lệ khung khác nhau; hãy dùng cùng tỉ lệ khung hình")
+        colors = np.vstack([view.colors for view in views])
+        cloud = PointCloud(np.vstack([view.points for view in views]), np.clip(colors, 0, 1))
+        scale = np.median([view.metric_scale for view in views])
         return Reconstruction(
             image_paths=list(image_paths),
-            poses=poses,
-            intrinsics=intrinsics,
+            poses=[view.pose for view in views],
+            intrinsics=[view.intrinsics for view in views],
             cloud=cloud.subsample(self.max_points, self.seed),
             depths=np.stack(depths) if depths else None,
             is_metric=True,
-            source=f"{self.name}:{self.model_id}:scale={np.median(scales):.4f}",
+            source=f"{self.name}:{self.model_id}:scale={scale:.4f}",
         )
+
+
+@dataclass(frozen=True)
+class _View:
+    """Dự đoán của mô hình cho một ảnh, đã đổi sang NumPy và bỏ điểm không hợp lệ."""
+
+    intrinsics: Intrinsics
+    pose: Pose
+    points: np.ndarray
+    colors: np.ndarray
+    depth: np.ndarray | None
+    metric_scale: float
+
+    @classmethod
+    def decode(cls, prediction: dict, keep_depth: bool) -> _View:
+        points = _to_numpy(prediction["pts3d"])[0]  # (H, W, 3), hệ thế giới
+        mask = _to_numpy(prediction["mask"])[0, ..., 0] > 0.5
+        rgb = _to_numpy(prediction["img_no_norm"])[0]
+        h, w = points.shape[:2]
+        if rgb.shape != (h, w, 3) and rgb.shape == (3, h, w):
+            rgb = np.moveaxis(rgb, 0, -1)
+        if rgb.shape != points.shape:
+            raise ValueError("kích thước ảnh màu không khớp pointmap của mô hình")
+        mask &= np.isfinite(points).all(axis=-1) & np.isfinite(rgb).all(axis=-1)
+        if mask.any() and rgb[mask].max() > 1.5:
+            rgb = rgb / 255.0
+        return cls(
+            intrinsics=Intrinsics.from_matrix(_to_numpy(prediction["intrinsics"])[0], w, h),
+            pose=Pose(_to_numpy(prediction["camera_poses"])[0]),
+            points=points[mask],
+            colors=rgb[mask],
+            depth=_to_numpy(prediction["depth_z"])[0, ..., 0] if keep_depth else None,
+            metric_scale=float(_to_numpy(prediction["metric_scaling_factor"]).reshape(-1)[0]),
+        )
+
+
+def _to_numpy(tensor) -> np.ndarray:
+    return tensor.detach().float().cpu().numpy()

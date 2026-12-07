@@ -1,15 +1,6 @@
 """Ghép các bước thành pipeline. Mỗi bước đọc và ghi file trong một thư mục cảnh, nên mất
 kết nối Colab giữa chừng thì chạy lại sẽ tiếp tục từ bước còn dở.
-
-Thư mục cảnh:
-    video.mp4            đầu vào (hoặc thư mục frames/ có sẵn ảnh)
-    frames/              bước 1
-    recon/               bước 2: cameras.json, points.ply, depths.npz
-    points_metric.ply    bước 3: đám mây điểm đơn vị mét trong hệ phòng
-    to_room.json         bước 3: phép biến đổi từ recon/ sang hệ phòng
-    layout.json          bước 7
-    scene.glb            bước 7
-    ground_truth.json    đáp án (phòng tổng hợp hoặc số đo tay), nếu có
+Các đường dẫn trong thư mục cảnh: xem `office3d.scene_dir`.
 """
 
 from __future__ import annotations
@@ -17,37 +8,20 @@ from __future__ import annotations
 import datetime as dt
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from office3d.capture import extract_frames, list_images
 from office3d.core import PointCloud, Scene, Similarity
-from office3d.export import GltfExporter, JsonExporter, SceneExporter
+from office3d.export import SceneExporter, default_exporters
 from office3d.layout import LayoutEstimator
 from office3d.objects import AssetMatcher, ObjectDetector3D
 from office3d.reconstruct import Reconstruction, Reconstructor
 from office3d.scale import FrameAligner, ScaleEstimator
+from office3d.scene_dir import SceneDir
 
-VIDEO_SUFFIXES = (".mp4", ".mov", ".m4v", ".avi", ".mkv")
-
-
-@dataclass(frozen=True)
-class SceneDir:
-    root: Path
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "root", Path(self.root))
-
-    frames = property(lambda self: self.root / "frames")
-    recon = property(lambda self: self.root / "recon")
-    points_metric = property(lambda self: self.root / "points_metric.ply")
-    to_room = property(lambda self: self.root / "to_room.json")
-    layout = property(lambda self: self.root / "layout.json")
-    ground_truth = property(lambda self: self.root / "ground_truth.json")
-
-    def video(self) -> Path | None:
-        videos = sorted(p for p in self.root.glob("*") if p.suffix.lower() in VIDEO_SUFFIXES)
-        return videos[0] if videos else None
+__all__ = ["Pipeline", "SceneDir"]
 
 
 class Pipeline:
@@ -67,13 +41,13 @@ class Pipeline:
         self.aligner = aligner
         self.detector = detector
         self.asset_matcher = asset_matcher
-        self.exporters = (
-            list(exporters) if exporters is not None else [JsonExporter(), GltfExporter()]
-        )
+        self.exporters = list(exporters) if exporters is not None else default_exporters(glb=True)
 
     # --- Bước 1-2 -------------------------------------------------------------------------
 
     def frames(self, sd: SceneDir, fps: float = 2.0, max_images: int | None = None) -> list[Path]:
+        if max_images is not None and max_images < 1:
+            raise ValueError("max_images phải dương")
         if not (sd.frames.is_dir() and list_images(sd.frames)):
             video = sd.video()
             if video is None:
@@ -88,7 +62,7 @@ class Pipeline:
     def reconstruct(
         self, sd: SceneDir, max_images: int | None = None, force: bool = False
     ) -> Reconstruction:
-        if (sd.recon / "cameras.json").exists() and not force:
+        if sd.cameras.exists() and not force:
             return Reconstruction.load(sd.recon)
         if self.reconstructor is None:
             raise ValueError("chưa cấu hình bộ tái tạo (bước 2)")
@@ -106,24 +80,51 @@ class Pipeline:
             return PointCloud.load(sd.points_metric), transform
         if self.scale_estimator is None:
             raise ValueError("chưa cấu hình bộ ước lượng tỉ lệ (bước 3)")
-        scaled = Similarity(scale=self.scale_estimator.estimate(recon))
+        scale = self.scale_estimator.estimate(recon)
+        return self._place_in_room(sd, recon.cloud, scale, self.scale_estimator.name, recon)
+
+    def import_cloud(
+        self, sd: SceneDir, path: str | Path, scale: float = 1.0
+    ) -> tuple[PointCloud, Similarity]:
+        """Nhập PLY với hệ số đổi đơn vị do người dùng cung cấp, rồi căn hệ phòng."""
+        cloud = PointCloud.load(path)
+        finite = np.isfinite(cloud.points).all(axis=1)
+        if not finite.all():
+            cloud = cloud.select(finite)
+        if not np.isfinite(scale):
+            raise ValueError("hệ số đổi đơn vị phải hữu hạn")
+        if len(cloud) < 100:
+            raise ValueError("PLY cần ít nhất 100 điểm hữu hạn")
+        return self._place_in_room(sd, cloud, scale, "provided", source=path)
+
+    def _place_in_room(
+        self,
+        sd: SceneDir,
+        cloud: PointCloud,
+        scale: float,
+        scale_source: str,
+        recon: Reconstruction | None = None,
+        source: str | Path | None = None,
+    ) -> tuple[PointCloud, Similarity]:
+        """Quy về mét, căn trục, rồi lưu `points_metric.ply` và `to_room.json`."""
+        scaled = Similarity(scale=scale)
         aligned = (
-            self.aligner.align(recon.cloud.transformed(scaled)) if self.aligner else Similarity()
+            self.aligner.align(cloud.transformed(scaled), reconstruction=recon)
+            if self.aligner
+            else Similarity()
         )
         transform = aligned.compose(scaled)
-        cloud = recon.cloud.transformed(transform)
-        cloud.save(sd.points_metric)
-        sd.to_room.write_text(
-            json.dumps(
-                {
-                    "transform": transform.to_dict(),
-                    "scale_source": self.scale_estimator.name,
-                    "aligner": self.aligner.name if self.aligner else None,
-                },
-                indent=2,
-            )
-        )
-        return cloud, transform
+        metric = cloud.transformed(transform)
+        metric.save(sd.points_metric)
+        record = {
+            "transform": transform.to_dict(),
+            "scale_source": scale_source,
+            "aligner": self.aligner.name if self.aligner else None,
+        }
+        if source is not None:
+            record["input"] = str(Path(source))
+        sd.to_room.write_text(json.dumps(record, indent=2) + "\n")
+        return metric, transform
 
     # --- Bước 4-7 -------------------------------------------------------------------------
 
@@ -148,6 +149,8 @@ class Pipeline:
             "detector": self.detector.name if self.detector else None,
             **(provenance or {}),
         }
+        if not objects:
+            info["objects_status"] = "not_detected" if self.detector is None else "empty"
         return Scene(room, objects, info)
 
     def export(self, scene: Scene, sd: SceneDir) -> list[Path]:
@@ -155,9 +158,9 @@ class Pipeline:
 
     # --- Chạy trọn -----------------------------------------------------------------------
 
-    def run(self, sd: SceneDir, max_images: int | None = None) -> Scene:
-        recon = self.reconstruct(sd, max_images=max_images)
-        cloud, transform = self.to_room_frame(sd, recon)
+    def run(self, sd: SceneDir, max_images: int | None = None, force: bool = False) -> Scene:
+        recon = self.reconstruct(sd, max_images=max_images, force=force)
+        cloud, transform = self.to_room_frame(sd, recon, force=force)
         scene = self.build_scene(
             cloud,
             recon,
@@ -169,6 +172,14 @@ class Pipeline:
 
     def run_from_metric_cloud(self, sd: SceneDir) -> Scene:
         """Bước 4-7 từ `points_metric.ply` có sẵn: không cần GPU."""
-        scene = self.build_scene(PointCloud.load(sd.points_metric))
+        provenance = {}
+        if sd.to_room.exists():
+            alignment = json.loads(sd.to_room.read_text())
+            provenance = {
+                "aligner": alignment.get("aligner"),
+                "scale_source": alignment.get("scale_source"),
+                "scale_factor": alignment.get("transform", {}).get("scale"),
+            }
+        scene = self.build_scene(PointCloud.load(sd.points_metric), provenance=provenance)
         self.export(scene, sd)
         return scene

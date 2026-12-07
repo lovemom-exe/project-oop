@@ -1,0 +1,51 @@
+import numpy as np
+import pytest
+from scipy.spatial.distance import cdist
+from shapely.geometry import Polygon
+
+from office3d.core import PointCloud
+from office3d.layout import PlaneFitLayoutEstimator
+from office3d.synth import SyntheticRoomSpec, make_l_shaped_room, make_synthetic_room
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_rectangle_dimensions_and_height(seed):
+    cloud, truth = make_synthetic_room(SyntheticRoomSpec(seed=seed))
+    room = PlaneFitLayoutEstimator().estimate(cloud)
+    actual, expected = np.array(room.dimensions()), np.array(truth.room.dimensions())
+    assert np.max(np.abs(actual[:2] / expected[:2] - 1)) < 0.01
+    assert abs(actual[2] - expected[2]) < 0.02
+    assert len(room.floor_polygon) == 4
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_l_room_vertices_and_height(seed):
+    cloud, truth = make_l_shaped_room(seed=seed)
+    room = PlaneFitLayoutEstimator().estimate(cloud)
+    assert len(room.floor_polygon) == 6
+    distances = cdist(room.floor_polygon, truth.room.floor_polygon)
+    assert distances.min(axis=0).max() < 0.05
+    assert distances.min(axis=1).max() < 0.05
+    assert abs(room.height - truth.room.height) < 0.02
+    actual, expected = Polygon(room.floor_polygon), Polygon(truth.room.floor_polygon)
+    assert actual.intersection(expected).area / actual.union(expected).area > 0.99
+    assert actual.exterior.is_ccw
+
+
+def test_invalid_cloud_and_resolution_are_rejected():
+    with pytest.raises(ValueError):
+        PlaneFitLayoutEstimator(cell_size_m=0)
+    with pytest.raises(ValueError):
+        PlaneFitLayoutEstimator().estimate(PointCloud(np.zeros((100, 3))))
+
+
+def test_small_scan_protrusions_do_not_become_extra_walls():
+    cloud, truth = make_synthetic_room()
+    rng = np.random.default_rng(11)
+    protrusion = np.column_stack(
+        [rng.uniform(-0.05, -0.02, 1500), rng.uniform(1.8, 2.0, 1500), rng.uniform(0.2, 2.5, 1500)]
+    )
+    noisy = PointCloud(np.vstack([cloud.points, protrusion]))
+    room = PlaneFitLayoutEstimator().estimate(noisy)
+    assert len(room.floor_polygon) == 4
+    assert np.max(np.abs(np.array(room.dimensions()) / truth.room.dimensions() - 1)) < 0.01
