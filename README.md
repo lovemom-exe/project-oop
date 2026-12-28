@@ -103,7 +103,7 @@ cd .. && .venv/bin/python -m office3d.web --host 127.0.0.1 --port 8000
 
 Mở `http://127.0.0.1:8000`. Video và ảnh được lưu theo job rồi đánh dấu `requires_gpu`; chạy notebook
 [Colab](notebooks/01_reconstruct_colab.ipynb) hoặc [Kaggle](notebooks/02_reconstruct_kaggle.ipynb)
-để tái tạo. Web local hiện chưa tự kết nối dịch vụ GPU. Dữ liệu và SQLite mặc định nằm dưới
+để tái tạo. Với PLY, có thể bật Kaggle như bên dưới. Dữ liệu và SQLite mặc định nằm dưới
 `outputs/web/` (đã bỏ qua trong git); dùng `--data-dir` để đổi vị trí.
 
 Bản cục bộ còn mở trực tiếp ZIP kết quả có `layout.json` ở thư mục gốc. Để đổi trục
@@ -116,12 +116,13 @@ Từ thư mục gốc, tạo wheel và bật chế độ xử lý từ xa trên 
 
 ```bash
 uv build --wheel --out-dir outputs/kaggle
-.venv/bin/python -m office3d.web --host 127.0.0.1 --port 8722 --kaggle
+.venv/bin/python -m office3d.web --host 127.0.0.1 --port 8001 --data-dir outputs/defense --kaggle
 ```
 
-1. Mở [Office3D](http://127.0.0.1:8722/), kiểm tra **Xử lý PLY → Kaggle riêng tư**.
+1. Mở [Office3D](http://127.0.0.1:8001/), kiểm tra **Xử lý PLY → Kaggle riêng tư**.
    Bấm **Chọn tệp**, chọn cùng lúc 1–3 PLY theo mét, tổng dưới 512 MB.
-   Với bộ demo, chọn ba tệp trong `outputs/demo-3-phong/1-PLY/` và giữ trục Z dương.
+   Khi bảo vệ, mở `outputs/demo-3-phong/1-PLY/office_9.ply` với trục Z dương.
+   Đây là dữ liệu điểm XYZRGB. Nút **Xem phòng mẫu** mở bản dựng sẵn để dự phòng.
 2. Mỗi lượt gửi PLY và wheel thành một dataset riêng tư. Script riêng tư chạy CPU,
    dùng Internet để cài các thư viện của wheel. Giữ máy chủ local chạy trong khi chờ.
    Trang tự nhận kết quả và mở phòng đầu tiên. Có thể lưu URL có tham số `rooms`
@@ -132,6 +133,20 @@ uv build --wheel --out-dir outputs/kaggle
    [Datasets](https://www.kaggle.com/datasets) và [Code](https://www.kaggle.com/code).
    Chỉ gửi dữ liệu được phép. Để xử lý PLY ngoại tuyến, chọn **Trên máy** trước khi mở tệp
    hoặc khởi động máy chủ không có `--kaggle`. Nếu Kaggle lỗi, web hiển thị lỗi của lượt đó.
+
+#### Chuẩn bị trước khi bảo vệ
+
+- Kiểm tra `curl -fsS http://127.0.0.1:8001/api/processors` trả `{"kaggle":true}`.
+  Nếu đang chạy server trên cổng này, dùng lại server hiện có.
+- Khi kết quả xuất hiện, kiểm tra nhãn **Kaggle** và tên tệp trên mặt bằng.
+  Chuyển sang **3D**, lưu URL có `?rooms=…&view=3d`. Thử tải lại trang.
+  Giữ nguyên `outputs/defense` và chạy lại server với cùng thư mục nếu khởi động lại máy.
+- Khi trình bày, chỉ kích thước trên 2D rồi bật 3D, kéo xoay, đổi mặt cắt và tắt
+  **Hiện điểm quét** để so với khung tường. Xuất **Điểm quét GLB** để giữ màu bàn ghế.
+  Số đo từ S3DIS chưa đối chiếu độc lập bằng thước.
+- Nếu Kaggle phải xếp hàng lâu, mở URL đã lưu ở tab khác, nói rõ đây là lượt chạy trước.
+  Nếu server không hoạt động, mở `outputs/demo-3-phong/Mo-demo.html` bằng trình duyệt
+  có WebGL 2. Các tệp S3DIS và kết quả nội bộ không đi kèm bản clone từ Git.
 
 ### Demo trực tiếp bằng bản quét theo mét
 

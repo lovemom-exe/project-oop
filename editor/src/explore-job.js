@@ -4,6 +4,18 @@ import {
   createPlyBatch, createUploadJob, getJob, getJobLayout, isJobPending, watchJob,
 } from './api.js';
 
+// Khôi phục phiên từ URL mà không gửi lại tệp hoặc tạo lượt Kaggle mới.
+export function savedSession(query) {
+  const rooms = query.get('rooms');
+  const job = query.get('job');
+  const model = query.get('view') === '3d';
+  if (/^[a-f0-9]{16}(,[a-f0-9]{16}){0,2}$/.test(rooms)) {
+    return { saved: rooms.split(','), model };
+  }
+  if (/^[a-f0-9]{16}$/.test(job)) return { saved: job, model };
+  return null;
+}
+
 export function inputKind(files, local) {
   const kind = fileKind(files[0].name);
   const batch = local && files.every((file) => fileKind(file.name) === 'PLY');
