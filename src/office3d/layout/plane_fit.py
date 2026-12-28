@@ -84,8 +84,13 @@ class PlaneFitLayoutEstimator(LayoutEstimator):
         z = points[:, 2]
         tolerance = self._slab_tolerance_m
         low_z, high_z = np.percentile(z, [1, 99])
-        floor = float(np.median(z[np.abs(z - low_z) < tolerance]))
-        ceiling = float(np.median(z[np.abs(z - high_z) < tolerance]))
+        # Dải rộng ở phía trên để lấy trung vị trần nhiều mức, tránh chỉ đo gờ cao nhất.
+        low_band = z[np.abs(z - low_z) < tolerance]
+        high_band = z[np.abs(z - high_z) < max(tolerance, 0.15)]
+        if not len(low_band) or not len(high_band):
+            raise ValueError("không đủ điểm để xác định sàn và trần")
+        floor = float(np.median(low_band))
+        ceiling = float(np.median(high_band))
         if ceiling - floor < 0.5:
             raise ValueError(
                 "không xác định được chiều cao phòng; cần thấy sàn và phần cao của tường"
@@ -131,10 +136,19 @@ class PlaneFitLayoutEstimator(LayoutEstimator):
         """Gom cạnh ngắn/nhiễu rồi giao các đường ngang-dọc, giữ các góc lõm lớn."""
         lines = self._merged_lines(vertices)
         coordinates = [self._wall_coordinates(wall_points[:, axis]) for axis in (0, 1)]
-        tolerance = max(0.12, self.cell_size_m * 4)
+        tolerance = max(self.ransac_distance_m * 5, self.cell_size_m * 4)
+        # Nếu không thấy đỉnh mật độ tương ứng, không kéo biên vượt quá phần
+        # tường quan sát được chỉ vì một gờ trên trần hoặc phép giãn raster.
+        limits = np.percentile(wall_points[:, :2], [1, 99], axis=0) if len(wall_points) else None
         fitted = []
         for line in lines:
             value, peaks = line.value, coordinates[line.axis]
+            if limits is not None:
+                low, high = limits[:, line.axis]
+                if 0 < low - value < self.min_wall_length_m:
+                    value = low
+                elif 0 < value - high < self.min_wall_length_m:
+                    value = high
             if len(peaks):
                 nearest = peaks[np.abs(peaks - value).argmin()]
                 if abs(nearest - value) < tolerance:
@@ -192,3 +206,30 @@ class PlaneFitLayoutEstimator(LayoutEstimator):
             raise ValueError("biên phòng không hợp lệ; cần thêm quan sát hoặc kiểm tra hướng trục")
         polygon = orient(polygon, sign=1.0)
         return [tuple(map(float, vertex)) for vertex in list(polygon.exterior.coords)[:-1]]
+
+
+class WallCoverage:
+    """Tỉ lệ chiều dài có điểm ở ít nhất hai dải cao, không phải độ chính xác đo đạc."""
+
+    def measure(self, cloud: PointCloud, room: Room) -> dict[str, float]:
+        points = cloud.subsample(150_000).points
+        z = points[:, 2] / room.height
+        body = points[(z > 0.1) & (z < 0.9)]
+        coverage = {}
+        for wall in room.walls:
+            if wall.length <= 0:
+                coverage[wall.id] = 0.0
+                continue
+            along = (np.asarray(wall.end) - wall.start) / wall.length
+            across = np.array([-along[1], along[0]])
+            xy = body[:, :2] - wall.start
+            near = np.abs(xy @ across) <= 0.05
+            counts, _, _ = np.histogram2d(
+                xy[near] @ along,
+                body[near, 2],
+                bins=(min(4096, int(np.ceil(wall.length / 0.25))), 3),
+                range=((0, wall.length), (0.1 * room.height, 0.9 * room.height)),
+            )
+            observed = (counts >= 2).sum(axis=1) >= 2
+            coverage[wall.id] = round(float(observed.mean()), 4)
+        return coverage

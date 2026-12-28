@@ -57,7 +57,7 @@ flowchart TD
   F12 --> F121[Chọn video / ảnh / PLY]
   F12 --> F122[Kiểm tra metadata file]
   F13 --> F131[Xử lý PLY mét]
-  F13 --> F132[Chuyển video / ảnh sang GPU]
+  F13 --> F132[Hướng dẫn chạy notebook trên GPU]
   F14 --> F141[Mở layout.json]
   F14 --> F142[Di chuyển / xoay / xóa đồ vật]
   F14 --> F143[Tải layout đã sửa]
@@ -77,7 +77,10 @@ erDiagram
   JOB ||--o{ JOB_FILE : receives
   JOB {
     string id PK
-    string kind
+    string input_kind
+    string original_name
+    string job_dir
+    string artifacts
     string status
     datetime created_at
     datetime updated_at
@@ -88,7 +91,8 @@ erDiagram
     string job_id FK
     string original_name
     string stored_name
-    string media_type
+    string kind
+    datetime created_at
     integer size_bytes
   }
 ```
@@ -129,15 +133,15 @@ Ranh giới giữa API và pipeline giúp giao diện không phụ thuộc vào 
 ```mermaid
 flowchart TB
   UI[Giao diện trình duyệt<br/>editor + three.js]
-  API[Lớp xử lý<br/>HTTP API + JobService + Pipeline]
+  API[Lớp xử lý<br/>HTTP API + WebApplication + Pipeline]
   DB[(SQLite<br/>job và metadata)]
   FS[(Thư mục dữ liệu<br/>upload và artifact)]
   GPU[Colab / Kaggle GPU<br/>chạy notebook thủ công]
   UI <--> API
   API <--> DB
   API <--> FS
-  API -. video / ảnh .-> GPU
-  GPU -. kết quả .-> FS
+  UI -. người dùng chuyển tệp .-> GPU
+  GPU -. người dùng nhập lại kết quả .-> UI
 ```
 
 Thiết kế hướng đối tượng của pipeline giữ các bước sau giao diện chiến lược. `Pipeline` nhận
@@ -150,7 +154,7 @@ tạo (Strategy, Dependency Injection). Adapter cô lập MapAnything và các t
 sequenceDiagram
   actor U as Người dùng
   participant UI as Editor
-  participant API as API / JobService
+  participant API as API / WebApplication
   participant DB as SQLite
   participant FS as Thư mục job
   participant P as Pipeline
@@ -179,12 +183,33 @@ Trong hệ phòng, sàn ở z = 0 và z hướng lên; camera theo OpenCV, `Pose
 
 ## 3.5 Thiết kế giao diện
 
-Giao diện web gồm ba khu vực: điều hướng workflow, màn hình tiếp nhận dữ liệu và màn hình mô phỏng. Form
-tiếp nhận có vùng kéo thả, chọn file và danh sách file đã thêm. Màn hình mô phỏng hiển thị phòng, thông
-tin job, điều khiển mở/lưu `layout.json`, di chuyển, xoay và xóa đồ vật. Khu artefact trình bày trạng thái
-các file kết quả và tóm tắt khảo sát, thiết kế, kiểm thử.
+Trang chính dùng chung cho hai bản. Khi người dùng chọn hoặc thả tệp, Office3D hiển thị tên
+tệp và công đoạn đang chạy. Mặt bằng 2D mở trước để đọc số đo cả khi thiếu WebGL. Người dùng
+chuyển sang 3D bằng một lần nhấn, xoay mô hình và tải kết quả từ cùng một thanh công cụ.
+Ảnh và video dẫn tới hướng dẫn chạy GPU trên Kaggle hoặc Colab.
 
-Luồng chỉnh sửa: chọn mesh bằng raycasting; `TransformControls` thay đổi vị trí hoặc góc; mã editor
-chuyển đổi tọa độ và đồng bộ thay đổi vào đối tượng JSON tương ứng. Vị trí đồ vật được giới hạn trong
-đa giác sàn; JSON được kiểm tra trước khi mở và vẫn theo schema 0.1 khi tải xuống. Bản web là local,
-không có đăng nhập hay chức năng nhiều người dùng.
+Mục **Hướng dẫn** dẫn tới trình chỉnh sửa riêng. Người bố trí phòng có thể mở Home Planner,
+chọn mẫu hoặc tạo phòng theo số đo, nhập PLY hay JSON, rồi sửa nội thất ngay trong trình duyệt.
+Office3D Studio kết nối API Python để lưu từng phiên, chạy quy trình hình học và nhận dữ liệu
+cần GPU. Người dùng tự chuyển tệp sang notebook và nhập lại kết quả khi chạy xong.
+
+| Việc cần làm | Home Planner | Office3D Studio |
+| --- | --- | --- |
+| Bắt đầu | Chọn phòng mẫu, tạo phòng hoặc mở PLY/JSON. | Chọn tệp hoặc mở mẫu tổng hợp. |
+| Kiểm tra phòng | Xem mặt bằng, bản quét và số đo. | Kiểm tra trạng thái phiên, bản vẽ và mô hình. |
+| Sửa đồ vật | Chọn theo tên hoặc trên hình, đổi vị trí, góc và kích thước. | Chọn theo tên hoặc trên hình, nhập X, Y và góc. |
+| Giữ kết quả | Xuất JSON để mở lại, tải bản vẽ hoặc in A4. | Tải JSON đã sửa, cập nhật mặt bằng và tải kết quả. |
+
+Khi chỉnh sửa, danh sách hiển thị loại đồ vật và mã định danh để phân biệt hai bàn cùng loại.
+Người dùng có thể chọn bằng bàn phím, nhập tọa độ theo mét và góc theo độ. Nếu chân đồ vật
+vượt khỏi sàn, giao diện giữ cảnh hợp lệ gần nhất và đề nghị đổi vị trí hoặc kích thước.
+Cách nhập số cũng giúp đặt chính xác một đồ vật nhỏ khi khó chọn bằng chuột.
+
+Trên màn hình hẹp, nút đổi góc nhìn và công cụ lát cắt có vùng chạm riêng. Phím Esc đóng
+danh sách xuất tệp và đưa tiêu điểm về nút mở. Khi bản vẽ nhận tiêu điểm, phím cộng, trừ và
+phím mũi tên điều khiển tỉ lệ và vị trí. Phím Home đưa bản vẽ về khung ban đầu.
+
+Nhóm dùng hướng dẫn nút và đầu vào tệp của USWDS, đối chiếu một số tiêu chí WCAG 2.2 mức A và AA.
+Các tiêu chí gồm bố cục ở 320 CSS px (1.4.10), bàn phím (2.1.1), tiêu điểm (2.4.7, 2.4.11),
+thao tác thay thế kéo thả (2.5.7), kích thước mục tiêu (2.5.8) và tên điều khiển (4.1.2).
+Việc rà soát giữ tiếng Việt, đơn vị mét và quy ước tọa độ của dự án.

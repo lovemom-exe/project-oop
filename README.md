@@ -5,8 +5,10 @@ Bài tập lớn môn Lập trình hướng đối tượng cho tính toán khoa
 **Đề tài:** dựng lại một văn phòng vật lý thành mô hình 3D có số đo thật, từ tập ảnh hoặc video
 quay thực tế, và cho phép thay đổi đồ đạc trong đó.
 
-- **Đầu vào:** video hoặc thư mục ảnh quay văn phòng, kèm marker ArUco đã biết kích thước.
-- **Đầu ra:** `layout.json` (kích thước phòng, sàn, tường, cửa, đồ vật), `scene.glb`
+- **Đầu vào:** video hoặc nhóm ảnh nhiều góc của một phòng. Đo hai cạnh tường để đối chiếu.
+Có thể đặt marker ArUco đã biết kích thước.
+- **Đầu ra ưu tiên:** mặt bằng 2D có kích thước từng cạnh (`floorplan.svg`, `floorplan.png`),
+`layout.json` (kích thước phòng, sàn, tường, cửa, đồ vật nếu đã có), `scene.glb`
   (glTF 2.0 nhị phân, mỗi phần là một node) và trình chỉnh sửa chạy trên trình duyệt.
 
 **Thành viên:** Nguyễn Minh Hoàng, Chu Đức Chính. Hạn nộp 15–20/12/2026.
@@ -26,6 +28,16 @@ Mã nguồn dùng giấy phép MIT (`LICENSE`). Mọi thư viện, repo và tr�
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Quy ước làm việc nhóm |
 | [docs/report/](docs/report/README.md) | Báo cáo, mỗi chương một file, và nhật ký thực nghiệm |
 
+## Luồng ảnh hoặc video → Kaggle → bản vẽ 2D
+
+1. [Quay một phòng](docs/CAPTURE_PROTOCOL.md) và đo hai tường theo hai hướng khác nhau.
+2. Chạy `uv build --wheel --out-dir outputs/kaggle`. Thêm wheel và video hoặc ảnh vào Kaggle.
+3. Chạy [notebook](notebooks/02_reconstruct_kaggle.ipynb) theo [hướng dẫn](docs/KAGGLE.md).
+   Tải `<tên>_plan.zip`. ZIP nhỏ này không chứa ảnh, trọng số hay đám mây điểm.
+4. Mở ZIP trên web local để xem. Để hiệu chỉnh, vào **Hướng dẫn → Mở trình chỉnh sửa riêng**,
+   mở ZIP trong Studio, so khớp mã tường, nhập chiều dài chuẩn và một chiều dài kiểm tra.
+   Kiểm tra cả góc lõm, tường có ít điểm và số đo độc lập. Tải SVG, PNG, JSON, GLB hoặc in PDF A4.
+
 ## Mặt bằng 2D (T06)
 
 Ưu tiên xuất mặt bằng SVG/PNG và `layout.json` chung cho 3D. Căn Manhattan và khớp
@@ -40,9 +52,44 @@ phòng chữ nhật/chữ L đã có kiểm thử tổng hợp; dữ liệu th�
 
 Notebook [Kaggle](notebooks/02_reconstruct_kaggle.ipynb) và
 [Colab](notebooks/01_reconstruct_colab.ipynb) nhận ảnh/video/ZIP/PLY, lưu từng bước và
-đóng gói kết quả. Build wheel bằng `uv build --wheel` để chạy đúng code trên dịch vụ GPU.
+đóng gói kết quả. Build wheel bằng `uv build --wheel --out-dir outputs/kaggle` để chạy đúng
+code trên dịch vụ GPU.
 Xem [FLOORPLAN.md](docs/FLOORPLAN.md), [KAGGLE.md](docs/KAGGLE.md),
 [DATASETS.md](docs/DATASETS.md). Chưa có nhận diện đồ vật hoặc kiểm chứng số đo từ model.
+
+## Web production (T06 và T07)
+
+Địa chỉ phát hành của dự án là [Office3D](https://project-oop.vercel.app/).
+
+Bản web tĩnh và bản cục bộ dùng chung trang chính. Chọn hoặc thả một PLY theo mét hay
+`layout.json` để tự mở mặt bằng. Dùng **Xem phòng mẫu** để thử với văn phòng có sẵn đồ đạc.
+Chọn **3D** để xoay mô hình mở trần, **2D** để trở về bản vẽ. Dùng **Tải xuống** để lấy
+các tệp kết quả hoặc in A4/PDF. Nếu thiếu WebGL 2, vẫn xem và tải được mặt bằng.
+
+Để dùng các công cụ dưới đây trên bản tĩnh, chọn **Hướng dẫn → Mở trình chỉnh sửa riêng**
+ở trang đầu, rồi mở tệp trong Home Planner. Giữ **Z dương** cho ba tệp trong
+`outputs/demo-3-phong/1-PLY/`. Thử `office_9.ply` trước.
+
+- **Mặt bằng 2D** tự hiện khi mở PLY. Bật hoặc tắt **Hiện điểm quét** để so với bản nét.
+  Trong **Thông số**, nhập một cạnh chuẩn và cạnh khác để kiểm tra tỉ lệ.
+- **Mô hình 3D** cho phép xem điểm quét, thay đổi độ cao mặt cắt và chuyển sang khung phòng.
+  Nhấn M để đo hai điểm trên sàn. Bản quét gốc và phương án bố trí được giữ riêng.
+- **Dữ liệu** có bốn phòng mẫu và nút tạo phòng chữ nhật hoặc chữ L. Mở **Nội thất** để
+  thêm đồ vào khung phòng, chọn tay cầm di chuyển (G), xoay (R) hoặc nhập số trực tiếp.
+  Dùng Ctrl+D để nhân bản, Delete để xoá, Ctrl+Z để hoàn tác, Ctrl+Shift+Z để làm lại.
+- **Xuất tệp** có bản nét SVG, PNG, in A4/PDF, JSON và GLB. Với PLY còn có mặt cắt màu
+  và GLB điểm quét. Lưu JSON trước khi đổi phòng, giữ lại PLY để xem lại điểm quét.
+- Trình duyệt xử lý tại chỗ. PLY chỉ chứa điểm XYZ hoặc XYZRGB, tối đa 64 MB và 1,5 triệu
+  điểm. Cần tường song song các trục, đủ dữ liệu sàn, trần và bốn tường. Sai số đã đo
+  trên ba phòng dựa trên nhãn cùng lần quét. Cần đo thực tế để xác nhận tỉ lệ ngoài đời.
+  JSON 0.1 tối đa 2 MB. Với ảnh, video, dùng GPU trước rồi giải nén lấy JSON. Với phòng
+  nhiều góc hoặc cần tự căn hướng, dùng pipeline Python.
+
+Từ thư mục `editor`, chạy `npm run build:studio`. Chạy
+`python -m http.server 8162 --bind 127.0.0.1 --directory ../outputs/production/studio`
+để xem tại http://127.0.0.1:8162/. Lệnh `npm run build:production` tạo gói Vercel trong
+`outputs/production/deploy/.vercel/output/`. Đường dẫn cũ `/studio/` chuyển về trang gốc.
+Chỉ triển khai gói tĩnh này. Dữ liệu thử và đầu ra của người dùng được giữ ngoài gói.
 
 ## Web demo local (T07)
 
@@ -59,13 +106,59 @@ Mở `http://127.0.0.1:8000`. Video và ảnh được lưu theo job rồi đán
 để tái tạo. Web local hiện chưa tự kết nối dịch vụ GPU. Dữ liệu và SQLite mặc định nằm dưới
 `outputs/web/` (đã bỏ qua trong git); dùng `--data-dir` để đổi vị trí.
 
+Bản cục bộ còn mở trực tiếp ZIP kết quả có `layout.json` ở thư mục gốc. Để đổi trục
+đứng trước khi chọn PLY, vào **Hướng dẫn**. Nút **Tệp mới** đưa bạn về trang đầu.
+
+### Chọn nhiều phòng PLY và dựng trên Kaggle
+
+Trên máy có Kaggle CLI đã đăng nhập (`kaggle auth login`), build editor như trên.
+Từ thư mục gốc, tạo wheel và bật chế độ xử lý từ xa trên localhost.
+
+```bash
+uv build --wheel --out-dir outputs/kaggle
+.venv/bin/python -m office3d.web --host 127.0.0.1 --port 8722 --kaggle
+```
+
+1. Mở [Office3D](http://127.0.0.1:8722/), kiểm tra **Xử lý PLY → Kaggle riêng tư**.
+   Bấm **Chọn tệp**, chọn cùng lúc 1–3 PLY theo mét, tổng dưới 512 MB.
+   Với bộ demo, chọn ba tệp trong `outputs/demo-3-phong/1-PLY/` và giữ trục Z dương.
+2. Mỗi lượt gửi PLY và wheel thành một dataset riêng tư. Script riêng tư chạy CPU,
+   dùng Internet để cài các thư viện của wheel. Giữ máy chủ local chạy trong khi chờ.
+   Trang tự nhận kết quả và mở phòng đầu tiên. Có thể lưu URL có tham số `rooms`
+   để theo dõi tiếp sau khi tải lại trang hoặc xem lại mà không chạy thêm lượt Kaggle.
+3. Dùng **Đổi phòng** trong kết quả để chuyển giữa các tệp vừa chọn, **2D / 3D** để xem
+   mặt cắt hoặc mô hình. Nút **Xem phòng mẫu** mở bộ ví dụ độc lập với lần xử lý.
+4. Dataset và script kèm đầu ra vẫn lưu trong tài khoản Kaggle. Quản lý chúng tại
+   [Datasets](https://www.kaggle.com/datasets) và [Code](https://www.kaggle.com/code).
+   Chỉ gửi dữ liệu được phép. Để xử lý PLY ngoại tuyến, chọn **Trên máy** trước khi mở tệp
+   hoặc khởi động máy chủ không có `--kaggle`. Nếu Kaggle lỗi, web hiển thị lỗi của lượt đó.
+
+### Demo trực tiếp bằng bản quét theo mét
+
+Các thao tác kiểm tra lớp điểm và chỉnh sửa dưới đây dùng Office3D Studio.
+Từ trang đầu, chọn **Hướng dẫn → Mở trình chỉnh sửa riêng**.
+
+1. Chọn trục đứng trước khi thả một tệp PLY. Giữ Z dương cho S3DIS.
+   Web căn trục, dựng sàn và tường từ các điểm vừa nhận, sau đó tự mở mặt bằng.
+2. Bỏ chọn **Hiện điểm quét trên mặt bằng** để xem bản nét. Lớp màu trong `section.svg`
+   là hình chiếu từ trên xuống của các điểm thấp hơn mặt cắt, mặc định tối đa 1,45 m.
+   In A4 dùng lớp đang mở. `floorplan.svg` và `floorplan.png` luôn là bản nét.
+3. Trong **Mô hình 3D**, đổi độ cao mặt cắt hoặc chuyển giữa **Bản quét** và **Khung phòng**.
+   `scan.glb` giữ tối đa 750.000 điểm với màu nếu có, gồm cả phần trên mặt cắt.
+   `scene.glb` chứa sàn và các tường dạng khối. Đồ đạc trong điểm quét chưa được tách thành vật thể.
+4. Thả PLY tiếp theo hoặc chọn **Dự án mới**. Chỉ PLY chạy tự động trên CPU.
+   Mở lại `layout.json` riêng sẽ chỉ phục hồi hình học mô tả trong JSON.
+
+Dữ liệu thử nội bộ và kết quả đã dựng trên máy chuẩn bị nằm trong
+`outputs/demo-3-phong/`. Không đưa dữ liệu S3DIS vào Git hay phát hành kèm mã nguồn.
+
 ## Cài đặt trên laptop (bước 3–8, không cần GPU)
 
 Cần [uv](https://docs.astral.sh/uv/) và Node.js 20 trở lên.
 
 ```bash
 uv sync --extra dev          # tạo .venv Python 3.12, cài lõi + pytest + ruff
-uv run pytest                # 25 kiểm thử, khoảng 1 giây
+uv run pytest                # chạy bộ kiểm thử cục bộ
 cd editor && npm ci          # three.js + Vite
 ```
 
@@ -78,7 +171,8 @@ Bước 2 và 5a cần GPU, chạy trên Google Colab bằng `notebooks/01_recon
 uv run office3d synth data/scenes/synth        # đám mây điểm + ground_truth.json
 uv run office3d build data/scenes/synth        # layout.json + scene.glb
 uv run office3d evaluate data/scenes/synth/layout.json data/scenes/synth/ground_truth.json --max-room-error 0.03
-cd editor && npm run dev                       # mở http://localhost:5173, kéo thả layout.json vào
+cd editor && npm run build
+cd .. && uv run python -m office3d.web         # mở http://127.0.0.1:8000, thả layout.json vào
 ```
 
 Các lệnh khác: `office3d frames` (tách khung hình), `office3d markers` (sinh marker để in),
@@ -91,7 +185,7 @@ Xem tham số bằng `uv run office3d <lệnh> --help`.
 | --- | --- | --- | --- |
 | 1. Tách khung hình | `capture/` | A | Có |
 | 2. Tái tạo camera và điểm 3D | `reconstruct/` | A | MapAnything có lớp bọc; COLMAP còn trống |
-| 3. Tỉ lệ mét, căn trục phòng | `scale/` | A | Sinh và phát hiện marker có; nâng marker lên 3D còn trống; căn Manhattan có |
+| 3. Tỉ lệ mét, căn trục phòng | `scale/` | A | ArUco từ độ sâu và căn trục Manhattan, đã kiểm thử tổng hợp |
 | 4. Bố cục phòng | `layout/` | B | Hộp bao và biên phòng Manhattan có kiểm thử tổng hợp |
 | 5a. Phân vùng ảnh | `objects/mask_lifting.py` | A | Còn trống |
 | 5b. Khớp hộp đồ vật 3D | `objects/mask_lifting.py` | B | Còn trống |

@@ -5,8 +5,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "vite --config src/vite.config.js",
+    "build": "node src/build-studio.mjs --local",
+    "build:studio": "node src/build-studio.mjs",
+    "build:production": "node src/build-production.mjs",
     "preview": "vite preview",
     "test": "node --test \"test/*.test.js\""
   },

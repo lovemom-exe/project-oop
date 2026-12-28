@@ -59,8 +59,38 @@ Cache từ bản notebook cũ thiếu thông tin nhận diện đầu vào cần
 ```
 
 Đặt video trong thư mục cảnh hoặc RGB trong `frames/` trước lệnh đầu tiên.
-Số đo từ MapAnything là dự đoán, chưa phải số đo đã kiểm chứng. ArUco chưa triển khai;
-đối chiếu với vật chuẩn/số đo tay trước khi báo sai số mét trên phòng thật.
+Số đo từ MapAnything là dự đoán. Nếu ảnh có marker ArUco đã đo, thay lệnh `align` bằng
+
+```bash
+.venv/bin/office3d align data/scenes/phong1 --scale aruco --marker-side-m 0.15 --aligner manhattan
+```
+
+Kích thước cạnh phải là số đo thực của ô đen, tính bằng mét. Bộ ước lượng bù thu phóng
+và cắt giữa ảnh của MapAnything, nội suy độ sâu ở bốn góc, nâng sang 3D và so bốn cạnh.
+Loại quan sát thiếu độ sâu hoặc có tỉ số cạnh dài nhất trên cạnh ngắn nhất vượt 1,10.
+Tỉ lệ cuối là trung vị, với ít nhất ba quan sát và độ lệch chuẩn tương đối tối đa 5%.
+Sai số tỉ lệ tuyệt đối vẫn cần kiểm tra bằng một kích thước độc lập.
+
+## Đọc và kiểm tra bản vẽ
+
+- Mã w0, w1… trên SVG và PNG cùng thứ tự với `room.walls`. Đường dóng tính từ mặt trong.
+  Độ dày mặc định 10 cm chỉ để biểu diễn, không phải phép đo vật liệu.
+  Diện tích tính trên đa giác, không lấy tích hai cạnh hộp bao khi phòng lõm.
+  Thước dưới hình vẫn dùng được khi phóng hoặc in theo tỉ lệ đồng đều.
+- Chọn **Tải xuống → In A4 / Lưu PDF**. Web lấy tỉ lệ từ SVG và tự chọn mẫu số để vừa
+  khổ giấy. Chọn A4 dọc, in 100%, tắt tuỳ chọn vừa trang và đầu/chân trang của trình duyệt.
+  Ví dụ ở tỉ lệ 1:50, đoạn thước 1 m trên bản vẽ phải dài 20 mm trên giấy.
+- Với PLY, web nhận mặc định Z dương. Đổi trục ở bảng nhập nếu biết dữ liệu dùng Y dương.
+  Căn trục giữ hướng trọng lực đã cho. Khi chỉ có hướng camera, chỉ gộp các pháp tuyến ngang
+  cách pháp tuyến chính tối đa 3 độ. Điểm gốc sàn lấy theo đỉnh mật độ trong dải thấp.
+- `provenance.wall_coverage` ước lượng phần tường có điểm trong lần khớp gốc. Chia cạnh thành
+  đoạn tối đa 25 cm, xét các điểm cách tường tối đa 5 cm từ 10% đến 90% chiều cao phòng.
+  Đoạn được tính khi có ít nhất hai điểm ở mỗi dải trong ít nhất hai trên ba dải cao.
+  Dưới 60%, tường được tô cam trên SVG và PNG, web liệt kê mã tường. Đây là dấu hiệu cần xem lại, không phải xác suất tường đúng.
+- Hiệu chỉnh trên web tạo bản xuất mới, không thay PLY hay checkpoint gốc. Một cạnh làm
+  chuẩn để nhân đồng đều toàn cảnh, một cạnh khác dùng để tính sai số tuyệt đối chia số đo tay.
+  Kết quả lưu trong `provenance.wall_reference` và `provenance.wall_check`. Không tự đánh dấu
+  toàn phòng đã kiểm chứng sau khi so một cạnh. SVG giữ chữ tiếng Việt, PNG dùng nhãn ASCII.
 
 ## Xuất lại từ layout có đồ vật
 

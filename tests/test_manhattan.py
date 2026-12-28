@@ -50,3 +50,30 @@ def test_boundary_origin_ignores_small_points_outside_walls():
     corners = np.array([[0, 0, 0], [5.2, 0, 0], [5.2, 3.8, 0], [0, 3.8, 0]])
     origin = transform.apply(corners).min(axis=0)
     np.testing.assert_allclose(origin, 0, atol=0.02)
+
+
+def test_floor_origin_when_ransac_finds_only_ceiling_and_walls(monkeypatch):
+    cloud, _ = make_synthetic_room(SyntheticRoomSpec(seed=6))
+    aligner = ManhattanAligner(up_hint=[0, 0, 1])
+    points = aligner._usable_points(cloud)
+    fits = [
+        fit
+        for fit in aligner.ransac.extract(points)
+        if abs(fit.plane.normal[2]) < 0.1 or np.median(points[fit.inliers, 2]) > 2.6
+    ]
+    monkeypatch.setattr(aligner.ransac, "extract", lambda _: fits)
+    result = aligner.align(cloud)
+    assert abs(result.translation[2]) < 0.01
+
+
+def test_sloping_ceiling_cannot_tilt_floor_with_gravity_or_camera():
+    cloud, _ = make_synthetic_room()
+    ceiling = cloud.points[:, 2] > 2.68
+    cloud.points[ceiling, 2] += (cloud.points[ceiling, 0] - 2.6) * 0.15
+    rotation = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=float)
+    recon = Reconstruction([], [], [], cloud)
+    recon.poses = [Pose.from_rt(rotation, np.zeros(3))]
+    for up in ([0, 0, 1], None):
+        result = ManhattanAligner(up_hint=up).align(cloud, recon)
+        assert result.rotation[2, 2] > np.cos(np.deg2rad(1))
+        assert abs(result.translation[2]) < 0.01

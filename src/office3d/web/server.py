@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from office3d.export import FloorplanSvgExporter, load_scene
 from office3d.web.app import WebApplication, content_type_of, json_bytes
 
 
@@ -33,13 +34,49 @@ class _RequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             self._serve_static(path)
+        elif path == "/api/sample.svg":
+            sample = self.app.static_dir / "sample-layout.json"
+            if sample.is_file():
+                self._send(
+                    HTTPStatus.OK,
+                    FloorplanSvgExporter().render(load_scene(sample)),
+                    "image/svg+xml",
+                )
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "thiếu cảnh mẫu"})
+        elif path.startswith("/api/kaggle/"):
+            self._kaggle_file(path)
         elif "/files/" in path:
             self._send(*self.app.artifact_response(self.path))
         else:
             self._send_json(*self.app.request_json("GET", self.path))
 
+    def _kaggle_file(self, path: str) -> None:
+        root = Path(__file__).resolve().parents[3]
+        targets = {
+            "/api/kaggle/notebook": root / "notebooks/02_reconstruct_kaggle.ipynb",
+            "/api/kaggle/wheel": root / "outputs/kaggle/office3d-0.1.0-py3-none-any.whl",
+        }
+        target = targets.get(path)
+        if not target or not target.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "chưa có file cho Kaggle"})
+            return
+        self._send(HTTPStatus.OK, target.read_bytes(), "application/octet-stream")
+
     def do_POST(self) -> None:  # noqa: N802
-        length = int(self.headers.get("Content-Length", "0"))
+        if urlsplit(self.path).path.rstrip("/") == "/api/ply-batches":
+            # Ngăn trang ngoài gửi biểu mẫu bằng tài khoản Kaggle trên máy.
+            if self.headers.get("X-Office3D") != "batch" or (
+                self.app.kaggle
+                and self.headers.get("Host", "").split(":")[0] not in {"127.0.0.1", "localhost"}
+            ):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Chỉ nhận từ web Office3D."})
+                return
+        value = self.headers.get("Content-Length", "")
+        if not value.isdecimal() or len(value) > 12:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "kích thước tệp không hợp lệ"})
+            return
+        length = int(value)
         if length > self.app.max_upload_bytes:
             self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "file quá lớn"})
             return
@@ -63,8 +100,11 @@ def create_server(
     port: int = 8000,
     data_dir: str | Path = "outputs/web",
     static_dir: str | Path | None = None,
+    kaggle: bool = False,
 ) -> ThreadingHTTPServer:
-    app = WebApplication(data_dir, static_dir)
+    if kaggle and host not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Chế độ Kaggle chỉ chạy trên localhost.")
+    app = WebApplication(data_dir, static_dir, kaggle=kaggle)
     server = ThreadingHTTPServer((host, port), _RequestHandler)
     server.app = app  # type: ignore[attr-defined]
     return server
@@ -76,8 +116,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=Path("outputs/web"))
     parser.add_argument("--static-dir", type=Path, default=None)
+    parser.add_argument("--kaggle", action="store_true", help="Bật xử lý PLY trên Kaggle riêng tư")
     args = parser.parse_args(argv)
-    server = create_server(args.host, args.port, args.data_dir, args.static_dir)
+    server = create_server(args.host, args.port, args.data_dir, args.static_dir, args.kaggle)
     print(f"Office3D web: http://{args.host}:{server.server_port}")
     try:
         server.serve_forever()

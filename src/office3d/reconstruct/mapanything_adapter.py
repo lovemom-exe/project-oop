@@ -9,7 +9,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import cv2
 import numpy as np
 
 from office3d.core import Intrinsics, PointCloud, Pose
@@ -57,8 +59,12 @@ class MapAnythingReconstructor(Reconstructor):
             raise ImportError("thiếu MapAnything: chạy `pip install -e '.[recon]'`") from exc
 
         device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        with TemporaryDirectory() as directory:
+            paths = self._model_inputs(image_paths, Path(directory))
+            images = load_images(paths)
+        if len(images) != len(image_paths):
+            raise ValueError("MapAnything đã bỏ qua ảnh; kiểm tra định dạng và tệp hỏng")
         model = MapAnything.from_pretrained(self.model_id).to(device)
-        images = load_images([str(p) for p in image_paths])
         with torch.no_grad():
             predictions = model.infer(
                 images,
@@ -76,6 +82,19 @@ class MapAnythingReconstructor(Reconstructor):
         if device == "cuda":
             torch.cuda.empty_cache()
         return self._assemble(image_paths, views)
+
+    @staticmethod
+    def _model_inputs(image_paths: list[Path], folder: Path) -> list[str]:
+        """Bộ đọc MapAnything bỏ qua WebP. Đổi sang PNG tạm, giữ thứ tự ảnh và camera."""
+        inputs = []
+        for index, path in enumerate(image_paths):
+            if path.suffix.lower() == ".webp":
+                image = cv2.imread(str(path))
+                path = folder / f"frame_{index:05d}.png"
+                if image is None or not cv2.imwrite(str(path), image):
+                    raise ValueError("không chuyển được ảnh WebP sang PNG")
+            inputs.append(str(path))
+        return inputs
 
     def _assemble(self, image_paths: list[Path], views: list[_View]) -> Reconstruction:
         if not any(len(view.points) for view in views):

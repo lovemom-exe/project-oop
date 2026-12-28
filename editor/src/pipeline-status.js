@@ -18,7 +18,10 @@ export function pipelineProgress(status) {
 }
 
 export function renderPipelineStatus(status, root = document) {
-  const { percent, states } = pipelineProgress(status);
+  const states = status?.stages
+    ? STAGES.map((id) => status.stages.find((stage) => stage.id === id)?.state ?? 'pending')
+    : pipelineProgress(status).states;
+  const percent = Math.round(100 * states.filter((s) => s === 'done').length / STAGES.length);
   STAGES.forEach((stage, index) => {
     root.querySelector(`[data-stage="${stage}"]`).dataset.state = states[index];
   });

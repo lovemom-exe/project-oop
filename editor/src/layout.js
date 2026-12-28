@@ -14,14 +14,20 @@ export function threeToRoom([x, y, z]) {
 }
 
 export function parseLayout(text) {
-  const data = JSON.parse(text);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new SyntaxError('Không đọc được JSON. Hãy kiểm tra cú pháp của layout.json.');
+  }
+  if (!data || typeof data !== 'object') throw new Error('Tệp phải chứa một bố trí phòng.');
   if (data.version !== SCHEMA_VERSION) {
     throw new Error(`layout.json phiên bản ${data.version}, trình sửa hỗ trợ ${SCHEMA_VERSION}`);
   }
   if (data.units !== 'meter' || data.up_axis !== 'z') {
     throw new Error('chỉ hỗ trợ đơn vị mét và trục z hướng lên');
   }
-  if (!data.room || data.room.floor_polygon.length < 3) {
+  if (!Array.isArray(data.room?.floor_polygon) || data.room.floor_polygon.length < 3) {
     throw new Error('thiếu phòng hoặc đa giác sàn có ít hơn 3 đỉnh');
   }
   return data;

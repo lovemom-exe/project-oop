@@ -170,7 +170,8 @@ classDiagram
 | `MapAnythingReconstructor` | Xong, chưa chạy trên dữ liệu thật | Cần GPU, chạy bằng notebook |
 | `ManualDistanceScaleEstimator`, `IdentityAligner`, `AxisAlignedBoxLayoutEstimator` | Xong | `tests/test_pipeline.py` |
 | `JsonExporter`, `GltfExporter` | Xong | `tests/test_pipeline.py` |
-| `ColmapReconstructor`, `ArucoScaleEstimator` | Còn trống (A) | — |
+| `ColmapReconstructor` | Còn trống (A) | — |
+| `ArucoScaleEstimator` | Đã nâng góc từ độ sâu | `tests/test_aruco_scale.py` |
 | `ManhattanAligner`, `PlaneRansac` | Có | `tests/test_manhattan.py`, `tests/test_ransac.py` |
 | `PlaneFitLayoutEstimator` | Có, phòng chữ nhật/chữ L | `tests/test_plane_fit.py` |
 | `MaskLiftingDetector` | Còn trống (A: 5a, B: 5b) | — |
@@ -213,3 +214,15 @@ Lớp "còn trống" báo `NotImplementedError` và có gợi ý thuật toán t
 | `api.js` | Gọi API, theo dõi job tới khi dừng |
 | `files.js`, `panels.js`, `pipeline-status.js` | Hàng đợi file, bảng thông tin, tiến trình 5 bước |
 | `main.js` | Nối sự kiện giao diện với các module trên |
+
+
+## Cập nhật luồng 2D và Kaggle
+
+- `NotebookJob` dùng `ArucoScaleEstimator` khi có số đo marker, mặc định là dự đoán của mô hình.
+  Bản ZIP nhỏ để xem được xuất cùng ZIP đầy đủ. Cấu hình marker không làm mất cache tái tạo.
+- `WallCoverage` đo phần tường quan sát được từ đám mây sau căn trục.
+- `web/plans.py` đọc hình học từ ZIP, JSON hoặc PLY. API tạo lại từng tệp xuất từ cùng một
+  cảnh, giữ nguyên đầu vào, không sử dụng trực tiếp SVG từ tệp tải lên.
+- `editor/src/sheet.js` điều khiển khung xem SVG. `measurements.js` tính tỉ lệ, diện tích và
+  sai số cạnh kiểm tra. `review.js` hiển thị số liệu và điều khiển biểu mẫu.
+  Chỉ tải `viewport.js` khi mở 3D. Sau khi sửa đồ vật, phải xuất lại trước khi tải mặt bằng.

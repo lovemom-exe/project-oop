@@ -16,6 +16,7 @@ from office3d.capture import extract_frames, list_images
 from office3d.core import PointCloud, Scene, Similarity
 from office3d.export import SceneExporter, default_exporters
 from office3d.layout import LayoutEstimator
+from office3d.layout.plane_fit import WallCoverage
 from office3d.objects import AssetMatcher, ObjectDetector3D
 from office3d.reconstruct import Reconstruction, Reconstructor
 from office3d.scale import FrameAligner, ScaleEstimator
@@ -146,6 +147,7 @@ class Pipeline:
         info = {
             "created": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             "layout": self.layout_estimator.name,
+            "wall_coverage": WallCoverage().measure(cloud, room),
             "detector": self.detector.name if self.detector else None,
             **(provenance or {}),
         }

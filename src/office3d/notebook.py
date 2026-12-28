@@ -9,14 +9,14 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from office3d.core import PointCloud, Scene
+from office3d.core import PointCloud, Scene, Similarity
 from office3d.export import default_exporters
 from office3d.files import write_json_atomic
 from office3d.inputs import SceneInputPreparer
 from office3d.layout import PlaneFitLayoutEstimator
 from office3d.pipeline import Pipeline
 from office3d.reconstruct import MapAnythingReconstructor, Reconstruction, Reconstructor
-from office3d.scale import ManhattanAligner, ModelMetricScaleEstimator
+from office3d.scale import ArucoScaleEstimator, ManhattanAligner, ModelMetricScaleEstimator
 from office3d.scene_dir import SceneDir
 
 
@@ -26,6 +26,10 @@ class NotebookResult:
     directory: Path
     archive: Path
     metrics: dict
+
+    @property
+    def plan_archive(self) -> Path:
+        return self.directory.parent / f"{self.directory.name}_plan.zip"
 
     def markdown_row(self) -> str:
         metrics = self.metrics
@@ -50,6 +54,7 @@ class NotebookJob:
         export_glb: bool = False,
         force: bool = False,
         reconstructor: Reconstructor | None = None,
+        marker_side_m: float | dict[int, float] | None = None,
     ) -> None:
         self.source = Path(source).resolve()
         self.sd = SceneDir(scene_dir)
@@ -59,8 +64,13 @@ class NotebookJob:
         self.export_glb = export_glb
         self.force = force
         self.reconstructor = reconstructor
+        self.marker_side_m = marker_side_m
 
         self.is_ply = self.source.suffix.lower() == ".ply"
+        if self.is_ply and marker_side_m is not None:
+            raise ValueError("ArUco cần ảnh và độ sâu, không dùng cho PLY")
+        if not self.is_ply and scale_factor != 1:
+            raise ValueError("scale_factor chỉ đổi đơn vị PLY; dùng marker_side_m cho ảnh/video")
         self.config_path = self.sd.root / "job_config.json"
         self.metrics_path = self.sd.root / "metrics.json"
         self.remote_metrics_path = self.sd.recon / "remote_metrics.json"
@@ -91,15 +101,19 @@ class NotebookJob:
         }
         start = time.perf_counter()
         if self.is_ply:
-            cloud, _ = pipeline.import_cloud(self.sd, self.source, self.scale_factor)
+            cloud, transform = pipeline.import_cloud(self.sd, self.source, self.scale_factor)
             metrics["scale_source"] = "provided"
         else:
-            cloud = self._cloud_from_images(pipeline, cached, metrics)
+            cloud, transform = self._cloud_from_images(pipeline, cached, metrics)
+        metrics["scale_factor"] = transform.scale
         scene = pipeline.build_scene(
             cloud,
             provenance={
                 "input": self.source.name,
                 "scale_source": metrics["scale_source"],
+                "scale_factor": transform.scale,
+                "n_images": metrics["n_images"],
+                **({"aruco": metrics["aruco"]} if "aruco" in metrics else {}),
                 "metric_scale_verified": False,
             },
         )
@@ -110,6 +124,7 @@ class NotebookJob:
                 "room_dimensions_m": scene.room.dimensions(),
                 "room_area_m2": scene.room.area,
                 "n_walls": len(scene.room.walls),
+                "wall_coverage": scene.provenance["wall_coverage"],
                 "n_objects": len(scene.objects),
                 "total_seconds": time.perf_counter() - start,
             }
@@ -119,7 +134,17 @@ class NotebookJob:
         if not self.export_glb:
             self.sd.glb.unlink(missing_ok=True)  # GLB của lượt trước không còn khớp cảnh.
         write_json_atomic(self.metrics_path, metrics)
-        return NotebookResult(scene, self.sd.root, self._pack(), metrics)
+        result = NotebookResult(scene, self.sd.root, self._pack(), metrics)
+        self._write_archive(
+            result.plan_archive,
+            [
+                self.sd.layout,
+                self.sd.floorplan_svg,
+                self.sd.floorplan_png,
+                self.metrics_path,
+            ],
+        )
+        return result
 
     # --- Chuẩn bị -------------------------------------------------------------------------
 
@@ -150,13 +175,19 @@ class NotebookJob:
             PlaneFitLayoutEstimator(),
             reconstructor=self.reconstructor,
             aligner=ManhattanAligner(up_hint=self.up_hint),
-            scale_estimator=ModelMetricScaleEstimator(),
+            scale_estimator=(
+                ArucoScaleEstimator(self.marker_side_m)
+                if self.marker_side_m is not None
+                else ModelMetricScaleEstimator()
+            ),
             exporters=default_exporters(glb=self.export_glb),
         )
 
     # --- Ảnh/video -> đám mây điểm trong hệ phòng -------------------------------------------
 
-    def _cloud_from_images(self, pipeline: Pipeline, cached: bool, metrics: dict) -> PointCloud:
+    def _cloud_from_images(
+        self, pipeline: Pipeline, cached: bool, metrics: dict
+    ) -> tuple[PointCloud, Similarity]:
         SceneInputPreparer().prepare(self.source, self.sd, self.max_images, self.force)
         recon = self._reconstruct(pipeline, cached, metrics)
         metrics["n_images"] = len(recon.image_paths)
@@ -164,11 +195,26 @@ class NotebookJob:
         if not cached:
             write_json_atomic(self.remote_metrics_path, metrics)
         self.reconstruction_pending.unlink(missing_ok=True)
-        cloud, _ = pipeline.to_room_frame(
-            self.sd, recon, force=self.force or self.alignment_pending.exists()
+        # Thay marker chỉ tính lại tỉ lệ và căn trục, không phải chạy lại GPU.
+        estimator = pipeline.scale_estimator
+        last = json.loads(self.sd.to_room.read_text()) if self.sd.to_room.exists() else {}
+        redo = (
+            self.force
+            or self.alignment_pending.exists()
+            or isinstance(estimator, ArucoScaleEstimator)
+            or last.get("scale_source") != estimator.name
         )
+        self.alignment_pending.touch()
+        cloud, transform = pipeline.to_room_frame(self.sd, recon, force=redo)
+        if isinstance(estimator, ArucoScaleEstimator):
+            metrics["scale_source"] = "aruco"
+            metrics["aruco"] = {
+                "marker_side_m": self.marker_side_m,
+                "observations": len(estimator.observations()),
+                "relative_std": estimator.relative_std,
+            }
         self.alignment_pending.unlink(missing_ok=True)
-        return cloud
+        return cloud, transform
 
     def _reconstruct(self, pipeline: Pipeline, cached: bool, metrics: dict) -> Reconstruction:
         """Chạy mô hình hoặc nạp checkpoint, ghi thời gian và VRAM vào `metrics`."""
@@ -222,10 +268,13 @@ class NotebookJob:
         if self.export_glb:
             paths.append(self.sd.glb)
         archive = self.sd.root.parent / f"{self.sd.root.name}_recon.zip"
+        self._write_archive(archive, paths)
+        return archive
+
+    def _write_archive(self, archive: Path, paths: list[Path]) -> None:
         temporary = archive.with_suffix(".zip.part")
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
             for path in paths:
                 if path.is_file():
                     zipped.write(path, path.relative_to(self.sd.root))
         temporary.replace(archive)
-        return archive

@@ -15,7 +15,7 @@
           <strong>office3d Home Planner</strong>
           <span id="active-scene-label">Văn phòng chuẩn</span>
         </div>
-        <span id="server-status" class="status-pill">Đang kết nối...</span>
+        <span id="server-status" class="status-pill" role="status">Đang kết nối...</span>
       </div>
 
       <nav class="nav-tabs" role="tablist" aria-label="Không gian làm việc">
@@ -31,16 +31,17 @@
       </nav>
 
       <div class="top-actions">
-        <label class="btn">
-          Mở JSON
-          <input id="open-json-input" class="hidden-input" type="file" accept=".json" />
-        </label>
+        <button type="button" class="btn" data-file-trigger="open-json-input">Mở JSON</button>
+        <input id="open-json-input" class="hidden-input" type="file" accept=".json" aria-label="Chọn file layout JSON" />
         <button id="btn-save-server" class="btn" disabled>Lưu Server</button>
         <button id="btn-download-json" class="btn">Tải JSON</button>
         <button id="btn-export-glb" class="btn btn-primary">Xuất .GLB</button>
         <button id="btn-toggle-guide" class="btn" aria-pressed="false">? Hướng dẫn</button>
       </div>
     </header>
+
+    <main id="app-main">
+      <h1 class="sr-only">office3d Home Planner: thiết kế và mô phỏng văn phòng 3D</h1>
 
     <!-- Khung vẽ 3D nền -->
     <div id="viewport"></div>
@@ -70,7 +71,7 @@
         <div class="section-card">
           <div class="section-title">
             <span>Phòng Trên Server</span>
-            <span id="server-room-count" style="text-transform: none; font-weight: 500">0 phòng</span>
+            <span id="server-room-count" class="title-note">0 phòng</span>
           </div>
           <div id="server-rooms-list" class="server-room-list"></div>
         </div>
@@ -89,7 +90,7 @@
           <div id="catalog-grid" class="catalog-grid"></div>
         </div>
 
-        <div class="section-card" style="display: flex; flex-direction: column">
+        <div class="section-card section-card-col">
           <div class="section-title">
             <span>Đồ vật trong phòng</span>
             <span id="object-count-badge">0 món</span>
@@ -137,7 +138,7 @@
         <div class="section-card">
           <div class="section-title">
             <span>Thuộc tính Đồ vật</span>
-            <span id="selected-label" style="text-transform: none; font-weight: 600; color: #0f766e">Chưa chọn</span>
+            <span id="selected-label" class="title-note title-note-accent">Chưa chọn</span>
           </div>
           <fieldset id="numeric-fieldset" class="inspector-fields" disabled>
             <div class="field-group">
@@ -171,7 +172,7 @@
             <button type="button" class="btn btn-yaw-step" data-step="45" disabled>+45°</button>
             <button type="button" class="btn btn-yaw-step" data-step="90" disabled>+90°</button>
           </div>
-          <div id="numeric-error" style="color: #dc2626; font-size: 11.5px; margin-top: 6px"></div>
+          <div id="numeric-error" class="field-error" role="alert"></div>
         </div>
 
         <div id="ruler-panel" class="alert-box alert-ruler" hidden></div>
@@ -190,9 +191,9 @@
       <div class="drawer-container">
         <div class="showcase-banner">
           <div class="showcase-banner-text">
-            <h1>Quản lý Phòng Server &amp; Dữ liệu Video / Ảnh</h1>
+            <h2>Quản lý Phòng Server &amp; Dữ liệu Video / Ảnh</h2>
             <div class="inline-row">
-              <select id="scene-select" style="padding: 6px 10px; border-radius: 7px; border: 1px solid #cbc4b6; min-width: 210px">
+              <select id="scene-select" class="text-input" aria-label="Chọn phòng Server">
               </select>
               <button id="btn-delete-server-scene" type="button" class="btn btn-danger" disabled>
                 Xoá phòng Server
@@ -202,8 +203,9 @@
               <input
                 id="new-scene-name"
                 type="text"
-                placeholder="Tên phòng mới (vd: phong-302)"
-                style="padding: 6px 10px; border-radius: 7px; border: 1px solid #cbc4b6; width: 210px"
+                class="text-input"
+                aria-label="Tên phòng mới"
+                placeholder="vd: phong-302"
               />
               <button id="btn-create-scene" type="button" class="btn btn-primary">+ Tạo phòng trống</button>
               <button id="btn-open-room-modal-2" type="button" class="btn">+ Tạo phòng theo kích thước</button>
@@ -218,7 +220,7 @@
           <div class="panel-card">
             <h2>Video &amp; Bộ ảnh Khung hình</h2>
 
-            <div id="media-dropzone" class="dropzone">
+            <div id="media-dropzone" class="dropzone" role="button" tabindex="0" data-file-trigger-key="media-file-input">
               <strong>Kéo thả Video hoặc Ảnh vào đây (hoặc bấm để chọn tệp)</strong>
               <input
                 id="media-file-input"
@@ -226,6 +228,7 @@
                 type="file"
                 accept="video/*,image/*"
                 multiple
+                aria-label="Chọn video hoặc ảnh"
               />
             </div>
 
@@ -248,20 +251,20 @@
               <video id="preview-video" controls hidden></video>
             </div>
 
-            <div class="inline-row" style="margin-top: 12px">
-              <div class="field-group" style="width: 88px">
+            <div class="inline-row mt-3">
+              <div class="field-group w-88">
                 <label for="inp-fps">FPS</label>
                 <input id="inp-fps" type="number" step="0.5" min="0.5" max="15" value="2" />
               </div>
-              <div class="field-group" style="width: 110px">
+              <div class="field-group w-110">
                 <label for="inp-max-side">Cạnh dài (px)</label>
                 <input id="inp-max-side" type="number" step="128" min="256" max="2048" value="1024" />
               </div>
-              <div class="field-group" style="width: 105px">
+              <div class="field-group w-105">
                 <label for="inp-drop-blur">Loại mờ (%)</label>
                 <input id="inp-drop-blur" type="number" step="5" min="0" max="60" value="20" />
               </div>
-              <div style="margin-top: 16px; display: flex; gap: 6px; flex-wrap: wrap">
+              <div class="inline-row mt-4 gap-sm">
                 <button id="btn-extract-frames" class="btn btn-primary">Tách khung hình</button>
                 <button id="btn-capture-current-frame" class="btn" disabled>Chụp khung</button>
                 <button id="btn-scan-markers" class="btn">Quét ArUco</button>
@@ -278,38 +281,38 @@
                   ✨ Dựng phòng 3D từ Ảnh / Video →
                 </button>
               </div>
-              <div class="inline-row" style="margin-top: 8px; gap: 14px">
-                <div class="field-group" style="width: 125px">
+              <div class="inline-row mt-2 gap-md">
+                <div class="field-group w-125">
                   <label for="recon-height">Cao trần tham chiếu (m)</label>
                   <input id="recon-height" type="number" step="0.1" min="2.0" max="6.0" value="2.8" />
                 </div>
-                <label class="check-row" style="margin-top: 14px">
+                <label class="check-row mt-check">
                   <input id="recon-openings" type="checkbox" checked />
                   <span>Tự nhận diện cửa sổ &amp; cửa đi</span>
                 </label>
-                <label class="check-row" style="margin-top: 14px">
+                <label class="check-row mt-check">
                   <input id="recon-objects" type="checkbox" checked />
                   <span>Gợi ý nội thất 3D từ ảnh</span>
                 </label>
               </div>
             </div>
 
-            <div id="frames-summary" style="font-size: 12px; color: #5c6675; margin-top: 10px"></div>
+            <div id="frames-summary" class="frames-summary"></div>
             <div id="frames-gallery" class="frames-gallery"></div>
           </div>
 
           <div class="panel-card">
             <h2>Bộ Marker ArUco (DICT_4X4_50)</h2>
             <div class="inline-row">
-              <div class="field-group" style="width: 110px">
+              <div class="field-group w-110">
                 <label for="inp-marker-mm">Cạnh đen (mm)</label>
                 <input id="inp-marker-mm" type="number" min="50" max="400" step="10" value="150" />
               </div>
-              <div class="field-group" style="width: 95px">
+              <div class="field-group w-95">
                 <label for="inp-marker-dpi">DPI</label>
                 <input id="inp-marker-dpi" type="number" min="72" max="600" step="50" value="300" />
               </div>
-              <button id="btn-refresh-markers" class="btn" style="margin-top: 16px">Tạo mã</button>
+              <button id="btn-refresh-markers" class="btn mt-4">Tạo mã</button>
             </div>
             <div id="aruco-preview-grid" class="aruco-grid"></div>
           </div>
@@ -321,8 +324,8 @@
     <section id="view-pipeline" class="workspace-drawer" hidden>
       <div class="drawer-container">
         <div class="panel-card">
-          <div class="inline-row" style="justify-content: space-between; margin-bottom: 12px">
-            <h2 style="margin: 0">Trạng thái Pipeline Cảnh hiện tại</h2>
+          <div class="inline-row between mb-3">
+            <h2 class="flush">Trạng thái Pipeline Cảnh hiện tại</h2>
             <div class="inline-row">
               <button id="btn-reconstruct-pipeline" type="button" class="btn btn-primary">
                 ✨ Dựng phòng 3D từ Ảnh / Video
@@ -337,48 +340,44 @@
           <div class="panel-card">
             <h2>Sinh Đám mây điểm Mẫu &amp; Dựng Bố cục</h2>
             <div class="inline-row">
-              <div class="field-group" style="width: 145px">
+              <div class="field-group w-145">
                 <label for="synth-shape">Hình dạng</label>
                 <select id="synth-shape">
                   <option value="rect">Phòng chữ nhật</option>
                   <option value="l_shape">Phòng chữ L</option>
                 </select>
               </div>
-              <div class="field-group" style="width: 86px">
+              <div class="field-group w-86">
                 <label for="synth-w">Rộng X (m)</label>
                 <input id="synth-w" type="number" step="0.2" min="2.5" max="20" value="5.2" />
               </div>
-              <div class="field-group" style="width: 86px">
+              <div class="field-group w-86">
                 <label for="synth-d">Sâu Y (m)</label>
                 <input id="synth-d" type="number" step="0.2" min="2.5" max="20" value="3.8" />
               </div>
-              <div class="field-group" style="width: 86px">
+              <div class="field-group w-86">
                 <label for="synth-h">Cao Z (m)</label>
                 <input id="synth-h" type="number" step="0.1" min="2.0" max="6" value="2.7" />
               </div>
-              <div class="field-group" style="width: 70px">
+              <div class="field-group w-70">
                 <label for="synth-seed">Seed</label>
                 <input id="synth-seed" type="number" step="1" min="0" max="999" value="0" />
               </div>
             </div>
-            <div class="inline-row" style="margin-top: 12px">
+            <div class="inline-row mt-3">
               <button id="btn-run-synth" class="btn btn-primary">Sinh cảnh có đám mây điểm</button>
               <button id="btn-run-build" class="btn">Dựng từ points_metric.ply</button>
-              <label class="btn">
-                Nạp .ply / .json
-                <input id="upload-artifact-input" class="hidden-input" type="file" accept=".ply,.json" />
-              </label>
+              <button type="button" class="btn" data-file-trigger="upload-artifact-input">Nạp .ply / .json</button>
+        <input id="upload-artifact-input" class="hidden-input" type="file" accept=".ply,.json" aria-label="Chọn file PLY hoặc JSON" />
             </div>
           </div>
 
           <div class="panel-card">
             <h2>Đối chiếu Sai số Kích thước</h2>
-            <div class="inline-row" style="margin-bottom: 12px">
+            <div class="inline-row mb-3">
               <button id="btn-run-evaluate" class="btn btn-primary">Chạy đánh giá</button>
-              <label class="btn">
-                Nạp ground_truth.json
-                <input id="open-gt-input" class="hidden-input" type="file" accept=".json" />
-              </label>
+              <button type="button" class="btn" data-file-trigger="open-gt-input">Nạp ground_truth.json</button>
+        <input id="open-gt-input" class="hidden-input" type="file" accept=".json" aria-label="Chọn file ground_truth.json" />
             </div>
             <div id="eval-result-box" class="section-card">
               <span class="empty-muted">Chưa chạy đối chiếu.</span>
@@ -387,6 +386,8 @@
         </div>
       </div>
     </section>
+
+    </main>
 
     <!-- MODAL: TẠO PHÒNG VỚI KÍCH THƯỚC TUỲ CHỌN -->
     <div id="room-modal" class="modal-backdrop" hidden>
@@ -397,7 +398,7 @@
         </div>
 
         <div class="room-builder-body">
-          <div style="display: flex; flex-direction: column; gap: 9px">
+          <div class="room-form-col">
             <div class="field-group">
               <label for="cr-name">Tên phòng (lưu Server)</label>
               <input id="cr-name" type="text" placeholder="vd: van-phong-401" />
@@ -411,7 +412,7 @@
               </select>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px">
+            <div class="grid-3">
               <div class="field-group">
                 <label for="cr-width">Rộng X (m)</label>
                 <input id="cr-width" type="number" step="0.1" min="1.5" max="30" value="6.0" />
@@ -426,7 +427,7 @@
               </div>
             </div>
 
-            <div id="cr-l-fields" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px" hidden>
+            <div id="cr-l-fields" class="grid-2" hidden>
               <div class="field-group">
                 <label for="cr-cut-x">Rộng nhánh X1 (m)</label>
                 <input id="cr-cut-x" type="number" step="0.1" min="1.0" max="28" value="3.3" />
@@ -459,13 +460,13 @@
 
           <div class="room-preview-box">
             <canvas id="cr-preview-canvas" width="210" height="165"></canvas>
-            <strong id="cr-preview-area" style="font-size: 12.5px">Diện tích: 27.00 m²</strong>
+            <strong id="cr-preview-area" class="preview-area">Diện tích: 27.00 m²</strong>
           </div>
         </div>
 
-        <div id="cr-error" style="color: #dc2626; font-size: 12px"></div>
+        <div id="cr-error" class="field-error" role="alert"></div>
 
-        <div class="inline-row" style="justify-content: flex-end">
+        <div class="inline-row end">
           <button id="btn-cancel-room-modal" type="button" class="btn">Huỷ</button>
           <button id="btn-confirm-create-room" type="button" class="btn btn-primary">
             Tạo phòng 3D

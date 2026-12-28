@@ -33,8 +33,9 @@ chưa dùng trong bản demo. T07 không cài mô hình hoặc chạy suy luận
 tự suy ra kích thước thật nếu đầu vào chưa ở mét và chưa có chuẩn đo.
 
 `ManhattanAligner` phát hiện mặt phẳng sàn/tường với RANSAC, đưa sàn về z = 0 và căn tường theo trục x/y.
-`PlaneRansac` có seed để kiểm thử tái lập. `ArucoScaleEstimator` và `MaskLiftingDetector` vẫn chưa cài;
-không được ghi kết quả marker hoặc đồ vật tự động như kết quả đã đo.
+`PlaneRansac` có seed để kiểm thử tái lập. `ArucoScaleEstimator` lấy trung vị các ước lượng tỉ lệ từ
+những lần quan sát marker hợp lệ. Kiểm thử tổng hợp bao gồm góc nhìn xấu, độ sâu thiếu và
+trường hợp không tìm thấy marker. Cần thêm số đo thước dây để kiểm chứng trên phòng thật.
 
 ## 4.5 Bước 4: bố cục phòng
 
@@ -46,8 +47,10 @@ phòng chữ nhật và chữ L; chiều cao lấy từ mặt phẳng trần ho�
 ## 4.6 Bước 5–6: đồ vật và asset
 
 Lược đồ cảnh đã hỗ trợ `FurnitureItem` với hộp định hướng, category, asset và confidence. Trình chỉnh sửa
-có thể di chuyển, xoay, xóa và lưu các đồ vật đã có trong JSON. Bộ phát hiện 3D và ghép asset tự động chưa
-được triển khai; cảnh PLY trong T07 có thể hợp lệ nhưng không được quảng cáo là đã nhận diện đồ vật.
+có thể di chuyển, xoay, xóa và lưu các đồ vật đã có trong JSON. Home Planner còn cho phép thêm, nhân bản và đổi kích thước đồ vật.
+`CategoryAssetMatcher` tra tệp mô hình theo loại đã gán và giữ giá trị cũ khi thiếu ánh xạ.
+`MaskLiftingDetector` chưa triển khai phần phát hiện. Các vật thể có màu trong bản quét PLY
+vẫn là điểm quan sát. Chỉ những đồ vật đã có bản ghi trong cảnh mới chỉnh sửa riêng được.
 
 ## 4.7 Bước 7: xuất file
 
@@ -58,18 +61,50 @@ sang Y-up của glTF chỉ thực hiện trong exporter; editor thực hiện ph
 
 ## 4.8 Web local và trình chỉnh sửa
 
-`office3d.web` dùng `ThreadingHTTPServer`, `sqlite3` và thư viện chuẩn để tạo job, lưu metadata, nhận
-multipart upload và phục vụ `editor/dist`. Mã chia bốn module: `uploads.py` (quy tắc file tải lên),
-`store.py` (`JobStore`), `app.py` (`WebApplication` điều phối job) và `server.py` (HTTP). SQLite có bảng `jobs` và `job_files`; bảng file tham chiếu
-`jobs.id` bằng khóa ngoại `ON DELETE CASCADE`. Mỗi job có thư mục riêng; tên file được làm sạch, extension
-và kích thước được kiểm tra trước khi ghi. API có health check, endpoint tạo job, upload, trạng thái và tải
-artifact. PLY đã ở mét gọi pipeline mặt bằng thật; video/ảnh được lưu với trạng thái `requires_gpu` kèm
-hướng dẫn Colab/Kaggle, không gắn cảnh mẫu vào job đó.
+### Hai cách khởi chạy
 
-Editor dùng `layout.js` để parse/serialize schema 0.1 và đổi tọa độ; `scene-view.js` dựng sàn, tường, cửa
-và hộp đồ vật bằng three.js; `viewport.js` giữ camera, raycasting và TransformControls; `api.js`,
-`files.js`, `panels.js`, `pipeline-status.js` lo gọi API, hàng đợi file, bảng thông tin và tiến trình;
-`main.js` nối các module với sự kiện giao diện. Màn hình web có intake, tiến trình năm bước, khu kết quả và trình mô phỏng responsive.
+Từ thư mục gốc, với môi trường và phụ thuộc của dự án đã cài, mỗi cặp lệnh dưới đây chạy
+trong một cửa sổ dòng lệnh riêng. Cả hai máy chủ chỉ lắng nghe trên máy đang dùng.
+
+```bash
+(cd editor && npm run build)
+.venv/bin/python -m office3d.web --host 127.0.0.1 --port 18735 --data-dir outputs/web-demo
+```
+
+```bash
+(cd editor && npm run build:studio)
+.venv/bin/python -m http.server 18736 --bind 127.0.0.1 --directory outputs/production/studio
+```
+
+Hai bản dùng chung `editor/index.html` và `explore.js`. Bản cục bộ ở cổng 18735 phục vụ
+`editor/dist` và có Studio tại `/src/studio.html`. Bản tĩnh ở cổng 18736 có Home Planner
+tại `/src/planner/index.html`. Bản tĩnh xử lý PLY và tạo tệp
+trong trình duyệt qua `web-scan.js`, `web-job.js` và `web-plan.js`. Hai đường xử lý hình học
+được đánh giá riêng để tránh gán số liệu của JavaScript cho Python.
+
+### Tiếp nhận và lưu dữ liệu
+
+`server.py` dùng `ThreadingHTTPServer`. `WebApplication` điều phối yêu cầu và `JobStore` lưu
+thông tin phiên bằng SQLite. `uploads.py` chuẩn hóa tên tệp. Ứng dụng kiểm tra phần mở rộng,
+giới hạn mặc định 512 MiB cho tổng tệp và chỉ nhận nhiều tệp cùng lúc khi chúng đều là ảnh.
+`plans.py` giới hạn dữ liệu layout ở 8 MiB. Tệp của mỗi phiên nằm trong một thư mục riêng.
+
+`GET /api/health` trả tình trạng dịch vụ. `POST /api/jobs` tạo cảnh mẫu hoặc nhận tệp tải lên.
+PLY theo mét đi qua bước căn trục và dựng mặt bằng. JSON hoặc ZIP kết quả có `layout.json`
+được kiểm tra trước khi tạo lại bản vẽ. Video, ảnh hoặc ZIP ảnh chuyển sang `requires_gpu`.
+API hướng dẫn dùng Colab hoặc Kaggle. Studio có nút lấy notebook Kaggle và nhập lại kết quả.
+
+### Đồng bộ giao diện với cảnh
+
+`explore-job.js` chọn API hoặc bộ xử lý trong trình duyệt theo bản build. `plan-preview.js`
+dựng bản xem SVG từ hình học của cảnh. Khi người dùng chọn 3D, `room-view.js` tải khung nhìn
+chỉ đọc, ẩn tường chắn trước camera và giữ nguyên dữ liệu xuất.
+
+`layout.js` đọc và ghi lược đồ 0.1. `viewport.js` đồng bộ lựa chọn bằng mã hoặc thao tác trên
+mô hình. `interaction.js` dùng chung cho danh sách và trình đơn xuất tệp. `planner/objects.js`
+kiểm tra kích thước, độ cao và chân đồ vật trước khi nhận thay đổi. `sheet.js` xử lý bàn phím
+trên bản vẽ. `print.js` chọn tỉ lệ vừa vùng in A4 dựa vào số điểm ảnh trên mỗi mét của SVG.
+Khi in giấy, người dùng chọn 100% rồi kiểm tra lại thước tỉ lệ trên hình.
 
 ## 4.9 Giao diện dòng lệnh
 

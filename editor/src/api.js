@@ -1,6 +1,8 @@
 async function requestJson(url, options = {}, fetchImpl = fetch) {
   const response = await fetchImpl(url, options);
-  const body = await response.json();
+  const body = await response.json().catch(() => {
+    throw new Error('Không nhận được dữ liệu từ API. Hãy chạy máy chủ office3d.web.');
+  });
   if (!response.ok) {
     throw new Error(body.error || body.message || `Yêu cầu thất bại (${response.status})`);
   }
@@ -23,10 +25,11 @@ export function createDemoJob(fetchImpl = fetch) {
   }, fetchImpl);
 }
 
-export function createUploadJob(files, fetchImpl = fetch) {
+export function createUploadJob(files, fetchImpl = fetch, up) {
   const body = new FormData();
   for (const file of files) body.append('files', file, file.name);
-  return requestJson('/api/jobs', { method: 'POST', body }, fetchImpl);
+  const url = up ? '/api/jobs?up=' + encodeURIComponent(up) : '/api/jobs';
+  return requestJson(url, { method: 'POST', body }, fetchImpl);
 }
 
 export function getJob(jobId, fetchImpl = fetch) {
@@ -49,4 +52,13 @@ export async function watchJob(jobId, onUpdate, { fetchImpl = fetch, intervalMs 
     if (!isJobPending(job)) return job;
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
+}
+
+export function createPlyBatch(files, up, engine, fetchImpl = fetch) {
+  const body = new FormData();
+  for (const file of files) body.append('files', file, file.name);
+  const query = new URLSearchParams({ engine, up });
+  return requestJson('/api/ply-batches?' + query, {
+    method: 'POST', headers: { 'X-Office3D': 'batch' }, body,
+  }, fetchImpl);
 }

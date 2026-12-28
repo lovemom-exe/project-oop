@@ -49,3 +49,25 @@ def test_small_scan_protrusions_do_not_become_extra_walls():
     room = PlaneFitLayoutEstimator().estimate(noisy)
     assert len(room.floor_polygon) == 4
     assert np.max(np.abs(np.array(room.dimensions()) / truth.room.dimensions() - 1)) < 0.01
+
+
+def test_raised_strip_does_not_set_room_height():
+    cloud, truth = make_synthetic_room()
+    strip = (cloud.points[:, 2] > 2.68) & (cloud.points[:, 0] < 0.9)
+    cloud.points[strip, 2] += 0.10
+    room = PlaneFitLayoutEstimator().estimate(cloud)
+    assert abs(room.height - truth.room.height) < 0.02
+    assert abs(room.area / truth.room.area - 1) < 0.01
+
+
+def test_wall_coverage_flags_unobserved_edge_despite_intact_floor():
+    from office3d.layout.plane_fit import WallCoverage
+
+    cloud, truth = make_synthetic_room()
+    coverage = WallCoverage().measure(cloud, truth.room)
+    assert min(coverage.values()) > 0.95
+    points = cloud.points
+    occluded = (points[:, 1] < 0.08) & (points[:, 2] > 0.1) & (points[:, 2] < 2.6)
+    partial = WallCoverage().measure(cloud.select(~occluded), truth.room)
+    assert partial["w0"] < 0.1
+    assert partial["w2"] > 0.95

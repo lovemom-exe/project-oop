@@ -55,3 +55,62 @@ def test_resolution_is_validated_and_image_size_is_bounded(tmp_path):
         FloorplanSvgExporter(pixels_per_meter=-1).export(scene, tmp_path / "bad.svg")
     path = FloorplanPngExporter(pixels_per_meter=10000).export(scene, tmp_path / "big.png")
     assert max(cv2.imread(str(path)).shape[:2]) <= 4096
+
+
+def test_inner_dimensions_and_ruler_use_same_scale_as_walls(tmp_path):
+    _, scene = make_synthetic_room()
+    path = FloorplanSvgExporter().export(scene, tmp_path / "plan.svg")
+    svg = ET.parse(path).getroot()
+    scale = float(svg.attrib["data-pixels-per-meter"])
+    floor = svg.find("{*}polygon")
+    vertices = np.array([[float(x) for x in p.split(",")] for p in floor.get("points").split()])
+    assert np.linalg.norm(vertices[1] - vertices[0]) / scale == pytest.approx(5.2)
+    lines = svg.findall("{*}line")
+    first = lines[0]
+    inside = float(first.get("y1")) - float(first.get("stroke-width")) / 2
+    assert inside == pytest.approx(vertices[0, 1], abs=0.001)
+    ruler = lines[-3]
+    assert (float(ruler.get("x2")) - float(ruler.get("x1"))) / scale == pytest.approx(1.0)
+    labels = [" ".join(node.text.split()) for node in svg.findall("{*}text")]
+    assert "w0 5.20 m" in labels
+    assert "w1 3.80 m" in labels
+    assert "1 m" in labels
+
+
+def test_low_coverage_is_visible_in_both_output_files(tmp_path):
+    _, scene = make_synthetic_room()
+    scene.provenance["wall_coverage"] = {"w0": 0.25, "w1": 0.95}
+    path = FloorplanSvgExporter().export(scene, tmp_path / "plan.svg")
+    svg = ET.parse(path).getroot()
+    assert svg.find("{*}line").get("stroke") == "#b56218"
+    assert any("ít điểm" in node.text for node in svg.findall("{*}text"))
+    png = FloorplanPngExporter().export(scene, tmp_path / "plan.png")
+    assert np.count_nonzero((cv2.imread(str(png)) == [24, 98, 181]).all(axis=2)) > 500
+
+
+def test_scan_section_projects_highest_visible_point_in_metric_coordinates():
+    import base64
+
+    from office3d.core import PointCloud
+    from office3d.export.floorplan import ScanSectionExporter
+
+    _, scene = make_synthetic_room()
+    scene.objects.clear()
+    cloud = PointCloud(
+        np.array([[1.2, 0.6, 0.0], [1.2, 0.6, 0.75], [1.2, 0.6, 2.7], [4.0, 3.0, 1.8]]),
+        np.eye(4, 3),
+    )
+    section = ScanSectionExporter(cloud, 1.45)
+    root = ET.fromstring(section.render(scene))
+    texture = root.find("{*}image")
+    assert texture.attrib["clip-path"] == "url(#floor)"
+    buffer = base64.b64decode(texture.attrib["href"].split(",")[1])
+    image = cv2.imdecode(np.frombuffer(buffer, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    y, x = np.nonzero(image[:, :, 3])
+    # Dùng góc dưới trái của đa giác đã xuất để kiểm tra sai số phép chiếu.
+    corner = root.find("{*}polygon").attrib["points"].split()[0]
+    left, bottom = map(float, corner.split(","))
+    assert (x.mean() - left) / 120 == pytest.approx(1.2, abs=0.005)
+    assert (bottom - y.mean()) / 120 == pytest.approx(0.6, abs=0.005)
+    assert np.all(image[y, x] == [0, 255, 0, 255])
+    assert len(x) == 9
