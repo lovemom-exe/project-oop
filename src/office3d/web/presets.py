@@ -10,6 +10,7 @@ import numpy as np
 
 from office3d.core import rotation_z
 from office3d.synth import SyntheticRoomSpec, make_synthetic_room
+from office3d.web.errors import ExperimentError
 
 ROOM_WIDTH_M = 5.0
 ROOM_DEPTH_M = 4.0
@@ -20,7 +21,7 @@ MIN_SAMPLE_POINTS = 32
 MAX_SAMPLE_POINTS = 1_000_000
 
 
-class PresetConfigError(ValueError):
+class PresetConfigError(ExperimentError):
     """Tham số cấu hình kịch bản mẫu không hợp lệ."""
 
 

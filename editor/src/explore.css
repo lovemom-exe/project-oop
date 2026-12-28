@@ -535,3 +535,23 @@ body:has(#viewer:not([hidden])) header {
   #access-toggle { margin-top: 10px; font-size: 13px }
   #upload:has(#processor:not([hidden])) #processor { order: 3; width: 100%; justify-content: center }
 }
+
+.exp-playback {
+  display: grid;
+  grid-template-columns: 1fr auto 80px;
+  align-items: center;
+  gap: 10px;
+  background: #eef3ff;
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+.exp-playback button { min-height: 40px; font-size: 14px }
+.exp-playback button[aria-pressed=true] { background: #184298 }
+.exp-playback select { min-height: 40px }
+.exp-controls .exp-buttons { display: grid; grid-template-columns: 1fr 1fr }
+.exp-controls .exp-buttons button { min-height: 39px; padding: 0 5px }
+.exp-controls .exp-secondary { grid-template-columns: repeat(4, 1fr); gap: 5px }
+.exp-controls .exp-secondary button { font-size: 12px; padding: 0 2px }
+@media (max-width: 410px) {
+  .exp-controls .exp-secondary { grid-template-columns: 1fr 1fr }
+}

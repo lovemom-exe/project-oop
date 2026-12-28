@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from office3d.core import rotation_z
+from office3d.web.errors import ExperimentError
 from office3d.web.walls import make_wall_estimator
 
 SUPPORTED_PRESETS = ("P01", "P02", "P03", "P04", "P05", "P06")
@@ -75,7 +76,7 @@ def _finite_or_none(value: object) -> float | None:
 def _require_finite(value: float, label: str) -> float:
     num = float(value)
     if not math.isfinite(num):
-        raise ValueError(f"Giá trị {label} không hữu hạn.")
+        raise ExperimentError(f"Giá trị {label} không hữu hạn.")
     return num
 
 
@@ -96,50 +97,50 @@ def angle_error_deg(estimated_rad: float, truth_deg: float) -> float:
 def validate_config(raw: dict) -> dict:
     """Kiểm tra và chuẩn hoá cấu hình thí nghiệm JSON v1."""
     if not isinstance(raw, dict):
-        raise ValueError("Cấu hình thí nghiệm phải là đối tượng JSON.")
+        raise ExperimentError("Cấu hình thí nghiệm phải là đối tượng JSON.")
     version = raw.get("version", 1)
     if isinstance(version, bool) or version != 1:
-        raise ValueError("Cấu hình thí nghiệm chỉ hỗ trợ version = 1.")
+        raise ExperimentError("Cấu hình thí nghiệm chỉ hỗ trợ version = 1.")
     preset = raw.get("preset", "P01")
     if preset not in SUPPORTED_PRESETS:
-        raise ValueError(f"Preset không hợp lệ: {preset!r}. Chọn P01..P06.")
+        raise ExperimentError(f"Preset không hợp lệ: {preset!r}. Chọn P01..P06.")
     n = raw.get("n", 20000)
     if (
         isinstance(n, bool)
         or not isinstance(n, int)
         or not (MIN_EXPERIMENT_N <= n <= MAX_EXPERIMENT_N)
     ):
-        raise ValueError(
+        raise ExperimentError(
             f"Số điểm n phải là số nguyên trong [{MIN_EXPERIMENT_N}, {MAX_EXPERIMENT_N}]."
         )
     seed = raw.get("seed", 42)
     if isinstance(seed, bool) or not isinstance(seed, int) or not (0 <= seed <= 2**31 - 1):
-        raise ValueError("seed phải là số nguyên không âm (<= 2^31 - 1).")
+        raise ExperimentError("seed phải là số nguyên không âm (<= 2^31 - 1).")
     a = raw.get("a", "A1")
     if a not in SUPPORTED_A:
-        raise ValueError(f"Phương pháp A không hợp lệ: {a!r}. Chọn A1 hoặc A2.")
+        raise ExperimentError(f"Phương pháp A không hợp lệ: {a!r}. Chọn A1 hoặc A2.")
     b = raw.get("b", "B1")
     if b not in SUPPORTED_B:
-        raise ValueError(f"Phương pháp B không hợp lệ: {b!r}. Chọn B1 hoặc B2.")
+        raise ExperimentError(f"Phương pháp B không hợp lệ: {b!r}. Chọn B1 hoặc B2.")
     step_deg = raw.get("step_deg", 1.0)
     if isinstance(step_deg, bool) or not isinstance(step_deg, (int, float)):
-        raise ValueError("step_deg phải là số thực hữu hạn.")
+        raise ExperimentError("step_deg phải là số thực hữu hạn.")
     step_deg = float(step_deg)
     if not math.isfinite(step_deg) or not (0.05 <= step_deg <= 45.0):
-        raise ValueError("step_deg phải nằm trong [0.05, 45.0] độ.")
+        raise ExperimentError("step_deg phải nằm trong [0.05, 45.0] độ.")
     epsilon_m = raw.get("epsilon_m", 0.001)
     if isinstance(epsilon_m, bool) or not isinstance(epsilon_m, (int, float)):
-        raise ValueError("epsilon_m phải là số thực hữu hạn dương.")
+        raise ExperimentError("epsilon_m phải là số thực hữu hạn dương.")
     epsilon_m = float(epsilon_m)
     if not math.isfinite(epsilon_m) or not (0.0 < epsilon_m <= 1.0):
-        raise ValueError("epsilon_m phải nằm trong (0, 1] mét.")
+        raise ExperimentError("epsilon_m phải nằm trong (0, 1] mét.")
     max_iter = raw.get("max_iter", 50)
     if (
         isinstance(max_iter, bool)
         or not isinstance(max_iter, int)
         or not (1 <= max_iter <= MAX_EXPERIMENT_ITER)
     ):
-        raise ValueError(f"max_iter phải là số nguyên trong [1, {MAX_EXPERIMENT_ITER}].")
+        raise ExperimentError(f"max_iter phải là số nguyên trong [1, {MAX_EXPERIMENT_ITER}].")
     return {
         "version": 1,
         "preset": preset,
@@ -178,7 +179,7 @@ class RoomAreaMetric(ErrorMetric):
         area = width * depth
         truth_area = float(truth["area_m2"])
         if not math.isfinite(truth_area) or truth_area <= 0:
-            raise ValueError("Diện tích đáp án không hợp lệ.")
+            raise ExperimentError("Diện tích đáp án không hợp lệ.")
         area_err_pct = 100.0 * abs(area - truth_area) / truth_area
         return {
             "width_m": _require_finite(width, "width_m"),
@@ -204,7 +205,7 @@ class EdgeErrorMetric(ErrorMetric):
             [float(truth["width_m"]), float(truth["depth_m"])], reverse=True
         )
         if true_long <= 0 or true_short <= 0:
-            raise ValueError("Kích thước đáp án phải dương.")
+            raise ExperimentError("Kích thước đáp án phải dương.")
         err_long_m = abs(est_long - true_long)
         err_short_m = abs(est_short - true_short)
         err_long_pct = 100.0 * err_long_m / true_long
@@ -239,10 +240,10 @@ class ExperimentObserver(ABC):
 
 def _validate_a_step(raw: object, expected_k: int) -> dict:
     if not isinstance(raw, dict):
-        raise ValueError("Bước của phân hệ A phải là dict.")
+        raise ExperimentError("Bước của phân hệ A phải là dict.")
     k = raw.get("k")
     if isinstance(k, bool) or k != expected_k:
-        raise ValueError(f"Chỉ số bước A không hợp lệ: nhận {k!r}, mong đợi {expected_k}.")
+        raise ExperimentError(f"Chỉ số bước A không hợp lệ: nhận {k!r}, mong đợi {expected_k}.")
     theta_rad = _require_finite(raw["theta_rad"], "theta_rad")
     cost = _require_finite(raw["cost"], "cost")
     done = bool(raw.get("done", False))
@@ -251,17 +252,17 @@ def _validate_a_step(raw: object, expected_k: int) -> dict:
 
 def _validate_b_step(raw: object, expected_k: int) -> dict:
     if not isinstance(raw, dict):
-        raise ValueError("Bước của phân hệ B phải là dict.")
+        raise ExperimentError("Bước của phân hệ B phải là dict.")
     k = raw.get("k")
     if isinstance(k, bool) or k != expected_k:
-        raise ValueError(f"Chỉ số bước B không hợp lệ: nhận {k!r}, mong đợi {expected_k}.")
+        raise ExperimentError(f"Chỉ số bước B không hợp lệ: nhận {k!r}, mong đợi {expected_k}.")
     bounds = raw.get("bounds_m")
     if not isinstance(bounds, (list, tuple)) or len(bounds) != 4:
-        raise ValueError("bounds_m của phân hệ B phải có đúng 4 phần tử.")
+        raise ExperimentError("bounds_m của phân hệ B phải có đúng 4 phần tử.")
     clean_bounds = [_require_finite(v, "bounds_m") for v in bounds]
     delta = _finite_or_none(raw.get("delta_m"))
     if raw.get("delta_m") is not None and delta is None:
-        raise ValueError("delta_m của phân hệ B không hữu hạn.")
+        raise ExperimentError("delta_m của phân hệ B không hữu hạn.")
     done = bool(raw.get("done", False))
     step: dict = {"k": k, "bounds_m": clean_bounds, "delta_m": delta, "done": done}
     if "converged" in raw:
@@ -719,7 +720,7 @@ class ExperimentRunner:
         session = self.start_session(config, case_data=case_data)
         session.run_all()
         if session.state == "failed":
-            raise ValueError(session.error or "Thí nghiệm thất bại.")
+            raise ExperimentError(session.error or "Thí nghiệm thất bại.")
         assert session.result is not None
         return session.result
 
@@ -889,7 +890,7 @@ class ExperimentManager:
             raise SubsystemUnavailableError(self.availability()["reason"] or "Thiếu phân hệ A.")
         mode = payload.get("mode", "compare")
         if mode not in {"compare", "step", "run"}:
-            raise ValueError("Chế độ thí nghiệm chỉ nhận 'compare', 'step' hoặc 'run'.")
+            raise ExperimentError("Chế độ thí nghiệm chỉ nhận 'compare', 'step' hoặc 'run'.")
         raw_cfg = payload.get("config", payload)
         config = validate_config(raw_cfg)
         exp_id = uuid.uuid4().hex[:16]
@@ -1103,7 +1104,7 @@ class ExperimentManager:
             if entry is None:
                 raise KeyError(exp_id)
             if session is None:
-                raise ValueError("Phiên này không ở chế độ chạy từng bước.")
+                raise ExperimentError("Phiên này không ở chế độ chạy từng bước.")
             if entry["status"] == "cancelled" or (ev is not None and ev.is_set()):
                 raise RuntimeError("Phiên thí nghiệm đã bị hủy.")
         # Không giữ global lock trong suốt lệnh next().
