@@ -354,3 +354,407 @@ def test_kaggle_failure_never_substitutes_sample_or_local_job(tmp_path, monkeypa
     job = app.get_job(result["ids"][0])
     assert job["status"] == "failed"
     assert "Kaggle" in job["message"] and not job["artifacts"]
+
+
+# --- Phân hệ A (Chu Đức Chính): Kiểm thử P0 & P1 căn trục phòng và 6 preset ---
+
+
+class _StubWallEstimatorB1:
+    """Stub phân hệ B1 (1 bước tất định) tuân thủ đúng hợp đồng make_wall_estimator."""
+
+    def steps(self, aligned_points):
+        import numpy as np
+
+        from office3d.web.alignment import extract_wall_band_xy
+
+        wall_xy = extract_wall_band_xy(aligned_points)
+        xmin, xmax = np.quantile(wall_xy[:, 0], [0.02, 0.98])
+        ymin, ymax = np.quantile(wall_xy[:, 1], [0.02, 0.98])
+        yield {
+            "k": 1,
+            "bounds_m": [float(xmin), float(xmax), float(ymin), float(ymax)],
+            "done": True,
+            "delta_m": None,
+        }
+
+
+class _SpyIterativeWallEstimatorB2:
+    """Spy/Mock phân hệ B2 lặp cập nhật trung vị 4 tường theo epsilon_m và max_iter."""
+
+    def __init__(self, *, epsilon_m: float = 0.001, max_iter: int = 20):
+        self.epsilon_m = epsilon_m
+        self.max_iter = max_iter
+        self.received_shapes: list[tuple[int, int]] = []
+
+    def steps(self, aligned_points):
+        import numpy as np
+
+        from office3d.web.alignment import extract_wall_band_xy
+
+        if self.max_iter <= 0:
+            raise ValueError("max_iter phải dương để B2 hội tụ.")
+        self.received_shapes.append(aligned_points.shape)
+        wall_xy = extract_wall_band_xy(aligned_points)
+        bounds = np.array(
+            [
+                np.quantile(wall_xy[:, 0], 0.05),
+                np.quantile(wall_xy[:, 0], 0.95),
+                np.quantile(wall_xy[:, 1], 0.05),
+                np.quantile(wall_xy[:, 1], 0.95),
+            ],
+            dtype=float,
+        )
+
+        def _gen():
+            nonlocal bounds
+            for idx in range(1, self.max_iter + 1):
+                d0 = np.abs(wall_xy[:, 0] - bounds[0])
+                d1 = np.abs(wall_xy[:, 0] - bounds[1])
+                d2 = np.abs(wall_xy[:, 1] - bounds[2])
+                d3 = np.abs(wall_xy[:, 1] - bounds[3])
+                nearest = np.argmin(np.column_stack([d0, d1, d2, d3]), axis=1)
+                updated = bounds.copy()
+                for side, axis in ((0, 0), (1, 0), (2, 1), (3, 1)):
+                    pts_side = wall_xy[nearest == side, axis]
+                    if len(pts_side) == 0:
+                        raise ValueError("Cạnh tường không có điểm hỗ trợ.")
+                    updated[side] = float(np.median(pts_side))
+                delta = None if idx == 1 else float(np.max(np.abs(updated - bounds)))
+                bounds = updated
+                converged = delta is not None and delta <= self.epsilon_m
+                if idx == self.max_iter and not converged:
+                    raise ValueError("B2 không hội tụ trong giới hạn max_iter.")
+                yield {
+                    "k": idx,
+                    "bounds_m": [float(v) for v in bounds],
+                    "done": bool(converged),
+                    "delta_m": delta,
+                }
+                if converged:
+                    return
+
+        return _gen()
+
+
+def _run_ab_contract_harness(points, aligner, wall_estimator):
+    """Harness kiểm tra hợp đồng thật xuyên suốt A -> B mà không phụ thuộc tệp của Hoàng."""
+    import math
+
+    import numpy as np
+
+    from office3d.core import rotation_z
+
+    a_steps = list(aligner.steps(points))
+    assert len(a_steps) >= 1
+    for idx, step in enumerate(a_steps, start=1):
+        assert set(step) == {"k", "theta_rad", "cost", "done"}
+        assert step["k"] == idx
+        assert 0.0 <= step["theta_rad"] < (math.pi / 2.0)
+        assert isinstance(step["cost"], float) and math.isfinite(step["cost"])
+        assert step["done"] is (idx == len(a_steps))
+        assert not any(isinstance(v, np.ndarray) for v in step.values())
+
+    theta_rad = a_steps[-1]["theta_rad"]
+    aligned = points.copy() @ rotation_z(-theta_rad).T
+
+    b_steps = list(wall_estimator.steps(aligned))
+    assert len(b_steps) >= 1
+    for idx, step in enumerate(b_steps, start=1):
+        assert set(step) == {"k", "bounds_m", "done", "delta_m"}
+        assert step["k"] == idx
+        assert len(step["bounds_m"]) == 4
+        assert all(math.isfinite(v) for v in step["bounds_m"])
+        assert step["done"] is (idx == len(b_steps))
+        if step["delta_m"] is not None:
+            assert math.isfinite(step["delta_m"]) and step["delta_m"] >= 0.0
+
+    xmin, xmax, ymin, ymax = b_steps[-1]["bounds_m"]
+    sides = sorted([xmax - xmin, ymax - ymin])
+    return {
+        "theta_rad": theta_rad,
+        "a_iterations": len(a_steps),
+        "b_iterations": len(b_steps),
+        "sides_m": sides,
+        "area_m2": sides[0] * sides[1],
+    }
+
+
+def test_chinh_tc01_make_case_six_presets_variable_n_and_no_duplicates():
+    import numpy as np
+
+    from office3d.web.presets import PresetConfigError, make_case
+
+    # Arrange & Act: kiểm tra đủ P01..P06 ở nhiều cỡ mẫu N (5000 và 24000)
+    for preset in ("P01", "P02", "P03", "P04", "P05", "P06"):
+        pts, truth = make_case(preset, n=5_000, seed=42)
+        # Assert
+        assert pts.shape == (5_000, 3) and pts.dtype == np.float64
+        assert np.isfinite(pts).all()
+        assert {"width_m", "depth_m", "height_m", "area_m2", "rotation_deg"} <= set(truth)
+        assert (truth["width_m"], truth["depth_m"], truth["height_m"]) == (5.0, 4.0, 2.8)
+        assert truth["area_m2"] == 20.0
+        # Đảm bảo lấy mẫu không hoàn lại (không nhân bản điểm để giả N lớn)
+        assert len(np.unique(np.round(pts, 7), axis=0)) == 5_000
+
+    large_pts, _ = make_case("P06", n=45_000, seed=42)
+    assert large_pts.shape == (45_000, 3)
+    assert len(np.unique(np.round(large_pts, 7), axis=0)) == 45_000
+
+    with pytest.raises(PresetConfigError):
+        make_case("P99", n=1_000, seed=42)
+    with pytest.raises(PresetConfigError):
+        make_case("P01", n=10, seed=42)
+
+
+def test_chinh_tc02_aligner_steps_contract_and_input_immutability():
+    import math
+
+    import numpy as np
+
+    from office3d.web.alignment import make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange
+    points, _ = make_case("P02", n=8_000, seed=42)
+    snapshot = points.copy()
+
+    # Act & Assert
+    for method in ("A1", "A2"):
+        aligner = make_aligner(method, seed=42, step_deg=1.0)
+        history = list(aligner.steps(points))
+        assert len(history) >= 2
+        assert [s["k"] for s in history] == list(range(1, len(history) + 1))
+        assert all(not s["done"] for s in history[:-1]) and history[-1]["done"] is True
+        assert all(0.0 <= s["theta_rad"] < math.pi / 2.0 for s in history)
+        costs = [s["cost"] for s in history]
+        assert all(math.isfinite(c) for c in costs)
+        # Dãy cost tốt nhất không tăng qua các bước
+        assert all(costs[i + 1] <= costs[i] + 1e-12 for i in range(len(costs) - 1))
+        np.testing.assert_array_equal(points, snapshot)
+
+
+def test_chinh_tc03_a1_and_a2_accuracy_on_p01_to_p06():
+    from office3d.web.alignment import angle_error_deg, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange, Act & Assert: kiểm chứng cả 6 preset P01..P06 ở N=20000, seed=42
+    for preset in ("P01", "P02", "P03", "P04", "P05", "P06"):
+        points, truth = make_case(preset, n=20_000, seed=42)
+        for method in ("A1", "A2"):
+            res = make_aligner(method, seed=42, step_deg=1.0).align(points)
+            err_deg = angle_error_deg(res.theta_rad, truth["rotation_deg"])
+            assert err_deg <= 1.0, f"{method} trượt ngưỡng hướng trên {preset}: {err_deg:.4f}°"
+
+
+def test_chinh_tc04_rejects_invalid_configs_and_degenerate_clouds():
+    import numpy as np
+
+    from office3d.web.alignment import (
+        AlignmentConfigError,
+        AlignmentInputError,
+        make_aligner,
+    )
+
+    # Arrange: kiểm tra tham số cấu hình sai
+    with pytest.raises(AlignmentConfigError):
+        make_aligner("A3", seed=42, step_deg=1.0)
+    with pytest.raises(AlignmentConfigError):
+        make_aligner("A1", seed=42, step_deg=0.0)
+    with pytest.raises(AlignmentConfigError):
+        make_aligner("A2", seed=True, step_deg=1.0)
+
+    # Act & Assert: kiểm tra dữ liệu bệnh lý (rỗng, sai chiều, NaN/Inf, phẳng Z, thẳng hàng XY)
+    aligner = make_aligner("A1", seed=42, step_deg=1.0)
+    bad_clouds = [
+        np.empty((0, 3), dtype=np.float64),
+        np.ones((50, 2), dtype=np.float64),
+        np.vstack([np.ones((40, 3)), [[np.nan, 0.0, 1.0]]]),
+        np.vstack([np.ones((40, 3)), [[np.inf, 0.0, 1.0]]]),
+        np.column_stack([np.linspace(0, 5, 80), np.linspace(0, 4, 80), np.zeros(80)]),
+        np.column_stack([np.linspace(0, 5, 80), np.linspace(0, 5, 80), np.linspace(0, 2.8, 80)]),
+    ]
+    for bad in bad_clouds:
+        with pytest.raises(AlignmentInputError):
+            list(aligner.steps(bad))
+
+
+def test_chinh_tc05_a2_fails_clearly_on_unsupported_isotropic_noise():
+    import numpy as np
+
+    from office3d.web.alignment import AlignmentConvergenceError, WallPairVotingAligner
+
+    # Arrange: đám mây cầu/hộp đặc ngẫu nhiên đều không có mặt tường phẳng
+    rng = np.random.default_rng(123)
+    blob = rng.uniform([0.0, 0.0, 0.0], [5.0, 5.0, 2.8], size=(4_000, 3))
+    aligner = WallPairVotingAligner(seed=42, step_deg=1.0, min_support_ratio=0.45)
+
+    # Act & Assert
+    with pytest.raises(AlignmentConvergenceError, match="điểm hỗ trợ"):
+        list(aligner.steps(blob))
+
+
+def test_chinh_tc06_harness_with_stub_b1_recovers_p02_dimensions_and_area():
+    from office3d.web.alignment import angle_error_deg, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: kiểm thử A -> Stub B1 trên P02 xoay 27° (N=20000, seed=42)
+    points, truth = make_case("P02", n=20_000, seed=42)
+    stub_b1 = _StubWallEstimatorB1()
+
+    # Act & Assert
+    for method in ("A1", "A2"):
+        out = _run_ab_contract_harness(points, make_aligner(method, seed=42, step_deg=1.0), stub_b1)
+        assert angle_error_deg(out["theta_rad"], truth["rotation_deg"]) <= 1.0
+        assert abs(out["sides_m"][0] - 4.0) / 4.0 <= 0.01
+        assert abs(out["sides_m"][1] - 5.0) / 5.0 <= 0.01
+        assert abs(out["area_m2"] - 20.0) / 20.0 <= 0.02
+
+
+def test_chinh_tc07_harness_with_spy_b2_tracks_iterations_and_max_iter_error():
+    from office3d.web.alignment import make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: kiểm thử A -> Spy B2 nhiều vòng lặp và trường hợp max_iter=0 báo lỗi
+    points, _ = make_case("P04", n=12_000, seed=42)
+    spy_b2 = _SpyIterativeWallEstimatorB2(epsilon_m=0.001, max_iter=15)
+
+    # Act
+    out = _run_ab_contract_harness(points, make_aligner("A2", seed=42, step_deg=1.0), spy_b2)
+
+    # Assert
+    assert spy_b2.received_shapes == [(12_000, 3)]
+    assert out["b_iterations"] >= 2
+    assert abs(out["area_m2"] - 20.0) / 20.0 <= 0.02
+
+    failing_b2 = _SpyIterativeWallEstimatorB2(epsilon_m=0.001, max_iter=0)
+    with pytest.raises(ValueError, match="max_iter"):
+        _run_ab_contract_harness(points, make_aligner("A1", seed=42, step_deg=1.0), failing_b2)
+
+
+def test_chinh_tc08_invariant_translation_invariance_xy_and_z():
+    import numpy as np
+
+    from office3d.web.alignment import angle_error_rad, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: dịch chuyển đám mây đã xoay đi vector lớn không làm đổi hướng phòng
+    base_pts, _ = make_case("P02", n=10_000, seed=7)
+    shifted_pts = base_pts + np.array([37.5, -64.25, 11.2])
+
+    # Act & Assert
+    for method, tol_rad in (("A1", 1e-9), ("A2", 1e-3)):
+        r_base = make_aligner(method, seed=7, step_deg=1.0).align(base_pts)
+        r_shift = make_aligner(method, seed=7, step_deg=1.0).align(shifted_pts)
+        assert angle_error_rad(r_base.theta_rad, r_shift.theta_rad) <= tol_rad
+
+
+def test_chinh_tc09_invariant_quarter_turn_periodicity_mod_90():
+    import math
+
+    from office3d.core import rotation_z
+    from office3d.web.alignment import angle_error_deg, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: cùng một phòng quay 19.4°, 109.4° (+90°) và 199.4° (+180°) có cùng hướng mod 90°
+    clean_pts, _ = make_case("P01", n=10_000, seed=42)
+    stub_b1 = _StubWallEstimatorB1()
+
+    # Act & Assert
+    for angle_deg in (19.4, 109.4, 199.4):
+        rotated = clean_pts @ rotation_z(math.radians(angle_deg)).T
+        for method in ("A1", "A2"):
+            out = _run_ab_contract_harness(
+                rotated, make_aligner(method, seed=42, step_deg=1.0), stub_b1
+            )
+            assert angle_error_deg(out["theta_rad"], 19.4) <= 0.5
+            assert abs(out["sides_m"][0] - 4.0) <= 0.04
+            assert abs(out["sides_m"][1] - 5.0) <= 0.04
+
+
+def test_chinh_tc10_invariant_inverse_rotation_and_periodic_boundary_seam():
+    import math
+
+    from office3d.core import rotation_z
+    from office3d.web.alignment import MaeWallDistanceMetric, angle_error_deg, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: kiểm tra sát mép chu kỳ 0° và 90° (0.25° và 89.75°) không bị lệch biên
+    clean_pts, _ = make_case("P01", n=10_000, seed=42)
+    metric = MaeWallDistanceMetric()
+
+    # Act & Assert
+    for seam_deg in (0.25, 89.75):
+        rotated = clean_pts @ rotation_z(math.radians(seam_deg)).T
+        for method in ("A1", "A2"):
+            res = make_aligner(method, seed=42, step_deg=1.0).align(rotated)
+            assert angle_error_deg(res.theta_rad, seam_deg) <= 0.5
+            bounds = next(_StubWallEstimatorB1().steps(res.aligned_points))["bounds_m"]
+            assert metric.score(res.aligned_points, bounds) <= 0.025
+
+
+def test_chinh_tc11_a1_grid_step_study_4_2_1_05_and_seed_repeatability():
+    import math
+
+    from office3d.core import rotation_z
+    from office3d.web.alignment import angle_error_deg, make_aligner
+    from office3d.web.presets import make_case
+
+    # Arrange: khảo sát lưới bước góc 4°, 2°, 1°, 0.5° trên nhóm góc lệch lưới để tránh trùng nút
+    base_pts, _ = make_case("P01", n=8_000, seed=42)
+    test_angles = (11.33, 23.67, 38.91, 64.18, 81.63)
+    mean_errors: dict[float, float] = {}
+
+    # Act
+    for step_h in (4.0, 2.0, 1.0, 0.5):
+        errs = []
+        for ang in test_angles:
+            rot = base_pts @ rotation_z(math.radians(ang)).T
+            est = make_aligner("A1", seed=42, step_deg=step_h).align(rot)
+            errs.append(angle_error_deg(est.theta_rad, ang))
+        mean_errors[step_h] = sum(errs) / len(errs)
+
+    # Assert: bước lưới mịn hơn cho sai số trung bình giảm rõ rệt; không ép bậc hội tụ giả tạo
+    assert mean_errors[0.5] <= mean_errors[4.0]
+    assert mean_errors[1.0] <= 0.30 and mean_errors[0.5] <= 0.15
+
+    # Kiểm chứng tái lập số học 100% khi chạy lặp cùng cấu hình (preset, n, seed)
+    p_a, _ = make_case("P05", n=10_000, seed=99)
+    p_b, _ = make_case("P05", n=10_000, seed=99)
+    r1 = list(make_aligner("A2", seed=99, step_deg=1.0).steps(p_a))
+    r2 = list(make_aligner("A2", seed=99, step_deg=1.0).steps(p_b))
+    assert r1 == r2
+
+
+def test_chinh_tc12_ocp_register_known_axis_strategy_and_mae_metric():
+    from office3d.web.alignment import (
+        ALIGNER_REGISTRY,
+        RoomAligner,
+        make_aligner,
+        normalize_theta_rad,
+        register_aligner,
+    )
+    from office3d.web.presets import make_case
+
+    # Arrange: minh hoạ bài thi Live OCP — thêm chiến lược trục đã biết mà không sửa Runner/Factory
+    class _KnownAxisAligner(RoomAligner):
+        method = "KNOWN_AXIS"
+
+        def __init__(self, *, fixed_rad: float = 0.0):
+            self.fixed_rad = normalize_theta_rad(fixed_rad)
+
+        def steps(self, points):
+            from office3d.web.alignment import extract_wall_band_xy
+
+            _ = extract_wall_band_xy(points)
+            yield {"k": 1, "theta_rad": self.fixed_rad, "cost": 0.0, "done": True}
+
+    register_aligner("KNOWN_AXIS", lambda *, seed, step_deg: _KnownAxisAligner(fixed_rad=0.0))
+    try:
+        pts, _ = make_case("P01", n=4_000, seed=42)
+        out = _run_ab_contract_harness(
+            pts, make_aligner("KNOWN_AXIS", seed=42, step_deg=1.0), _StubWallEstimatorB1()
+        )
+        assert out["a_iterations"] == 1
+        assert abs(out["area_m2"] - 20.0) <= 0.05
+    finally:
+        ALIGNER_REGISTRY.pop("KNOWN_AXIS", None)
