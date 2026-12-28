@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Office3D Studio • Mặt bằng văn phòng</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" fill="none">
+          <path d="M18 1 34 10 18 19 2 10Z" fill="#689cfa"/>
+          <path d="M2 10 18 19V35L2 26Z" fill="#1956cd"/>
+          <path d="M34 10 18 19V35L34 26Z" fill="#123882"/>
+          <path d="M9 14V8L18 3 28 8.5V15L18 21 9 16Z" fill="white"/>
+          <path d="M9 14 18 9 28 14.5 18 20Z" fill="#abcaff"/>
+        </svg>
+        Office3D <span>Studio</span>
+      </div>
+      <span id="project-status-text" role="status">Chưa có dữ liệu</span>
+      <button class="plain" id="help" type="button">
+        <i data-icon="help"></i> Hướng dẫn
+      </button>
+      <button id="new-project" type="button"><i data-icon="plus"></i> Dự án mới</button>
+    </header>
+
+    <main>
+      <aside>
+        <section id="ingest-view">
+          <h1>Nhập dữ liệu</h1>
+          <p class="intro">Thả bản quét PLY theo mét để tự dựng 2D và 3D trên máy.
+            Ảnh và video cần chạy qua GPU.</p>
+          <button class="dropzone" id="dropzone" type="button">
+            <span class="drop-icon"><i data-icon="upload"></i></span>
+            <strong>Kéo thả tệp vào đây</strong>
+            <span>hoặc <b>chọn tệp</b> từ máy</span>
+          </button>
+          <input id="open" type="file" multiple hidden
+            accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.avi,.mkv,.m4v,.zip,.ply,.json" />
+          <div class="formats">
+            <i data-icon="files"></i> Ảnh, video, ZIP, PLY, JSON dưới 512 MB
+          </div>
+          <div id="selection" hidden>
+            <div class="section-heading">
+              <strong>Tệp đã chọn</strong>
+              <button class="plain" type="button" id="clear-files">Xoá hết</button>
+            </div>
+            <div id="file-list"></div>
+          </div>
+          <label id="ply-options">Chọn trục đứng trước khi mở PLY
+            <select id="up">
+              <option value="z">Z dương</option>
+              <option value="y">Y dương</option>
+              <option value="auto">Tự chọn theo mặt lớn nhất</option>
+            </select>
+          </label>
+          <button class="primary wide" id="process-files" type="button">
+            <span id="process-label">Chọn dữ liệu</span> <i data-icon="arrow"></i>
+          </button>
+          <button class="wide" id="run-demo" type="button">
+            <i data-icon="layout"></i> Mở bản mẫu
+          </button>
+        </section>
+        <section id="review" hidden>
+          <h1 id="plan-title">Thông số phòng</h1>
+          <p class="intro" id="source"></p>
+          <label id="section-option" hidden>
+            <input type="checkbox" id="show-section" /> Hiện điểm quét trên mặt bằng
+          </label>
+          <dl id="stats"></dl>
+          <div class="notice" id="accuracy"></div>
+          <div class="notice" id="weak-walls" hidden></div>
+          <form id="calibration">
+            <h2><i data-icon="ruler"></i> Đối chiếu kích thước</h2>
+            <p>Chọn mã trên bản vẽ và nhập chiều dài đo thực tế bằng mét.</p>
+            <label for="reference">Tường làm chuẩn</label>
+            <div class="fields">
+              <select id="reference"></select>
+              <input aria-label="Chiều dài chuẩn" id="measured"
+                type="number" min="0.001" step="any" placeholder="Mét" required />
+            </div>
+            <label for="control">Tường kiểm tra khác <span>(tuỳ chọn)</span></label>
+            <div class="fields">
+              <select id="control"></select>
+              <input aria-label="Chiều dài đối chiếu" id="actual"
+                type="number" min="0.001" step="any" placeholder="Mét" />
+            </div>
+            <output id="comparison" aria-live="polite"></output>
+            <button id="apply" class="primary wide" type="submit">Cập nhật bản vẽ</button>
+            <button id="undo" class="plain wide" type="button" hidden>Hoàn tác hiệu chỉnh</button>
+          </form>
+        </section>
+        <section id="panel" hidden>
+          <h1 id="model-title">Chỉnh sửa 3D</h1>
+          <p class="intro" id="model-intro"></p>
+          <div id="scan-tools" hidden>
+            <div class="fields">
+              <button type="button" id="scan-view" aria-pressed="true">Bản quét</button>
+              <button type="button" id="shell-view" aria-pressed="false">Khung phòng</button>
+            </div>
+            <div id="slice-tools">
+              <label for="slice">Độ cao mặt cắt <output id="slice-label"></output></label>
+              <input type="range" id="slice" min="0.05" step="0.01" />
+              <p>Ẩn các điểm cao hơn mặt cắt để nhìn rõ nội thất.</p>
+            </div>
+            <div class="fields">
+              <button type="button" id="overhead">Nhìn từ trên</button>
+              <button type="button" id="perspective">Góc nghiêng</button>
+            </div>
+          </div>
+          <label class="object-choice" hidden>Chọn đồ vật
+            <select id="object-picker"></select>
+          </label>
+          <div class="fields" id="object-tools">
+            <button id="mode-translate" type="button" aria-pressed="true">Di chuyển (G)</button>
+            <button id="mode-rotate" type="button" aria-pressed="false">Xoay (R)</button>
+          </div>
+          <form id="placement" hidden>
+            <div class="fields">
+              <label>X (m)<input id="position-x" type="number" step="any" required></label>
+              <label>Y (m)<input id="position-y" type="number" step="any" required></label>
+              <label>Góc (°)<input id="yaw" type="number" step="any" required></label>
+              <button type="submit">Áp dụng</button>
+            </div>
+          </form>
+          <dl id="info"></dl>
+          <button id="delete" class="wide" type="button" disabled>Xoá đồ vật (Del)</button>
+          <button id="save" class="wide" type="button">Lưu layout.json</button>
+          <button id="return" class="primary wide" type="button">Cập nhật mặt bằng 2D</button>
+          <div id="error" role="alert"></div>
+        </section>
+        <p id="processing-note" role="status"></p>
+        <section id="pipeline">
+          <div class="section-heading">
+            <h2>Tiến trình</h2>
+            <span id="progress-percent">0%</span>
+          </div>
+          <div class="track"><div id="progress-value"></div></div>
+          <ol id="stage-list">
+            <li data-stage="survey">Nhập dữ liệu</li>
+            <li data-stage="reconstruct">Tái tạo không gian</li>
+            <li data-stage="layout">Căn trục và dựng mặt bằng</li>
+            <li data-stage="review">Kiểm tra kích thước</li>
+            <li data-stage="export">Xuất bản vẽ</li>
+          </ol>
+        </section>
+        <button id="guide" class="link" type="button">
+          <i data-icon="book"></i> Hướng dẫn chạy Kaggle <i data-icon="arrow"></i>
+        </button>
+      </aside>
+
+      <section class="workspace" aria-label="Bàn vẽ">
+        <div class="toolbar">
+          <div class="tabs">
+            <button id="view-plan" aria-pressed="true" type="button">
+              <i data-icon="layout"></i> Mặt bằng 2D
+            </button>
+            <button id="view-model" aria-pressed="false" type="button" disabled>
+              <i data-icon="cube"></i> Mô hình 3D
+            </button>
+          </div>
+          <div class="downloads">
+            <button id="export" class="primary" type="button" aria-expanded="false" disabled>
+              <i data-icon="download"></i> Tải xuống <i data-icon="down"></i>
+            </button>
+            <div id="menu" hidden>
+              <button id="print" type="button">In A4 / Lưu PDF</button>
+              <a id="floorplan-note"></a>
+              <a id="section-note" hidden></a>
+              <a id="floorplan-png-note"></a>
+              <a href="#" id="download-layout">Tải JSON</a>
+              <a id="glb-note"></a>
+              <a id="scan-note" hidden></a>
+            </div>
+          </div>
+        </div>
+        <div class="drawing" id="drawing">
+          <div id="sheet">
+            <img id="plan-image" alt="Bản vẽ mẫu" draggable="false"/>
+          </div>
+          <div id="plan-badge"><i data-icon="paper"></i><span id="plan-name">Bản vẽ mẫu</span></div>
+          <div class="zoom" id="zoom">
+            <button type="button" id="minus" aria-label="Thu nhỏ"><i data-icon="minus"></i></button>
+            <span id="zoom-value">100%</span>
+            <button type="button" id="plus" aria-label="Phóng to"><i data-icon="plus"></i></button>
+            <button type="button" id="fit" aria-label="Vừa khung"><i data-icon="fit"></i></button>
+          </div>
+          <div id="empty" hidden>
+            <i data-icon="paper"></i>
+            <h2 id="empty-title"></h2><p id="empty-note"></p>
+          </div>
+          <section id="waiting" tabindex="-1" aria-labelledby="waiting-title" hidden>
+
+            <h2 id="waiting-title">Tiếp tục trên Kaggle</h2>
+            <p>Đầu vào đã lưu trên máy này. Chưa có bản vẽ từ ảnh hoặc video.</p>
+            <ol>
+              <li>Thêm dữ liệu và gói code vào một Dataset riêng tư.
+                <a id="input-data" download>Tải dữ liệu đã chọn</a>
+              </li>
+              <li>Mở notebook, đặt <code>INPUT_PATH</code>, bật GPU và Internet rồi chạy các ô.
+                <button type="button" class="link" id="kit">Lấy notebook và gói code</button>
+              </li>
+              <li>Tải <code>*_plan.zip</code> về và mở tại đây.</li>
+            </ol>
+            <button id="import-result" type="button" class="primary">
+              <i data-icon="upload"></i> Mở kết quả Kaggle
+            </button>
+          </section>
+        </div>
+        <div id="editor-view" hidden><div id="viewport"></div></div>
+        <footer>
+          <span><i data-icon="ruler"></i> Đơn vị mét</span>
+          <span id="canvas-help">Kéo để di chuyển, cuộn để thu phóng</span>
+        </footer>
+      </section>
+    </main>
+
+    <article id="print-page">
+      <div class="print-header">
+        <div><b>Office3D Studio</b><h1>Mặt bằng văn phòng</h1></div>
+        <span id="print-id"></span>
+      </div>
+      <div class="print-frame"><img id="print-image" alt="Mặt bằng có kích thước" /></div>
+      <section class="print-foot">
+        <div><p>Diện tích sàn</p><b id="print-area"></b></div>
+        <div><p>Chu vi</p><b id="print-perimeter"></b></div>
+        <div><p>Chiều cao</p><b id="print-height"></b></div>
+        <div><p>Tỉ lệ trên A4</p><b id="print-scale"></b></div>
+      </section>
+      <p id="print-note"></p>
+    </article>
+
+    <dialog id="help-dialog" aria-labelledby="help-dialog-title">
+      <form method="dialog">
+        <button class="plain" aria-label="Đóng" type="submit"><i data-icon="close"></i></button>
+      </form>
+      <h2 id="help-dialog-title">Từ ảnh và video đến mặt bằng</h2>
+      <h3>1. Quay và đo phòng</h3>
+      <p>Quay chậm theo một vòng, để các góc nhìn chồng lấn và thấy rõ sàn, trần, chân tường.
+        Đo hai cạnh dài theo hai hướng khác nhau. Mỗi lượt chỉ dùng một phòng.</p>
+      <h3>2. Tái tạo trên Kaggle</h3>
+      <p>Thêm video hoặc thư mục ảnh và tệp wheel vào Dataset riêng tư. Nhập notebook, bật
+        GPU và Internet, sửa <code>INPUT_PATH</code>. Đặt <code>MARKER_SIDE_M</code> bằng cạnh
+        ô đen nếu dùng ArUco. Nếu không, giữ <code>None</code>.</p>
+      <div class="kit">
+        <a href="/api/kaggle/notebook" download="02_reconstruct_kaggle.ipynb">Tải notebook</a>
+        <a href="/api/kaggle/wheel" download="office3d-0.1.0-py3-none-any.whl"
+          id="wheel">Tải gói code .whl</a>
+      </div>
+      <p id="build-wheel" hidden>Build wheel với
+        <code>uv build --wheel --out-dir outputs/kaggle</code>.</p>
+      <h3>3. Đối chiếu rồi xuất</h3>
+      <p>Mở ZIP kết quả hoặc layout.json. So đường bao với phòng thật. Dùng một cạnh để
+        chỉnh tỉ lệ, cạnh còn lại để kiểm tra. Hiệu chỉnh đồng đều không sửa được góc sai
+        hay tường bị thiếu. Kết quả tự động chưa có đồ vật và cửa.</p>
+      <h3>4. Thao tác bằng bàn phím</h3>
+      <p>Trong 3D, chọn đồ vật trong danh sách rồi nhập toạ độ và góc xoay. Trên mặt bằng 2D,
+        dùng phím mũi tên để dịch, + và − để thu phóng, Home để vừa khung.</p>
+      <details>
+        <summary>Quy trình thiết kế và kiểm thử</summary>
+        <p>Khảo sát phòng, phân tích nguồn ảnh, thiết kế cảnh theo lược đồ 0.1, dựng mặt bằng,
+          kiểm thử bằng phòng chữ nhật và chữ L có đáp án. Dữ liệu mẫu tách riêng với dữ liệu
+          thực tế. Số đo dự đoán cần được kiểm tra bằng thước.</p>
+      </details>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

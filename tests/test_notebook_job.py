@@ -297,3 +297,64 @@ def test_mapanything_adapter_decodes_channel_first_rgb_and_filters_invalid_point
     prediction["pts3d"] = Tensor(np.full((1, 4, 5, 3), np.nan))
     with pytest.raises(ValueError, match="hữu hạn"):
         MapAnythingReconstructor().reconstruct([tmp_path / "frame.jpg"])
+
+
+def test_video_to_plan_archive_and_web_with_synthetic_reconstruction(tmp_path):
+    from office3d.web import WebApplication
+
+    path = tmp_path / "office.avi"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    rng = np.random.default_rng(5)
+    for _ in range(30):
+        writer.write(rng.integers(0, 256, (48, 64, 3), dtype=np.uint8))
+    writer.release()
+    fake = SyntheticReconstructor()
+    result = NotebookJob(path, tmp_path / "scene", up_hint=[0, 0, 1], reconstructor=fake).run()
+    assert result.metrics["n_images"] >= 2
+    with zipfile.ZipFile(result.plan_archive) as archive:
+        assert set(archive.namelist()) == {
+            "layout.json",
+            "metrics.json",
+            "floorplan.svg",
+            "floorplan.png",
+        }
+    app = WebApplication(tmp_path / "web")
+    for archive in (result.plan_archive, result.archive):
+        job = app.create_upload([(archive.name, archive.read_bytes())])
+        assert job["mode"] == "notebook"
+        assert job["status"] == "completed"
+        _, layout = app.request_json("GET", job["layout_url"])
+        assert layout["provenance"]["metric_scale_verified"] is False
+        assert layout["room"] == result.scene.to_dict()["room"]
+        assert layout["room"]["height"] == pytest.approx(2.7, abs=0.02)
+        assert "floorplan.svg" in job["artifact_urls"]
+
+
+def test_marker_failure_keeps_reconstruction_for_manual_review(tmp_path):
+    from office3d.scale import ScaleError
+
+    fake = SyntheticReconstructor()
+    kwargs = dict(
+        source=make_rgb_source(tmp_path),
+        scene_dir=tmp_path / "scene",
+        up_hint=[0, 0, 1],
+        reconstructor=fake,
+    )
+    with pytest.raises(ScaleError, match="ArUco"):
+        NotebookJob(**kwargs, marker_side_m=0.15).run()
+    result = NotebookJob(**kwargs).run()
+    assert fake.calls == 1
+    assert result.metrics["reconstruction_cached"]
+    assert result.metrics["scale_source"] == "model_prediction"
+
+
+def test_webp_conversion_for_model_preserves_order_and_pixels(tmp_path):
+    from office3d.reconstruct import MapAnythingReconstructor
+
+    path = tmp_path / "photo.webp"
+    cv2.imwrite(str(path), np.full((40, 52, 3), 123, np.uint8))
+    jpeg = tmp_path / "original.jpg"
+    inputs = MapAnythingReconstructor._model_inputs([jpeg, path], tmp_path)
+    assert inputs[0] == str(jpeg)
+    assert inputs[1].endswith(".png")
+    np.testing.assert_array_equal(cv2.imread(inputs[1]), cv2.imread(str(path)))

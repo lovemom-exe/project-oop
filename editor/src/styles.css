@@ -1,0 +1,333 @@
+@import "./print.css";
+:root {
+  color-scheme: light;
+  --ink: #172a45;
+  --soft: #56687f;
+  --line: #dce3ed;
+  --muted: #eef3fa;
+  --blue: #195bd8;
+  --light: #edf4ff;
+  --red: #ac3728;
+  font: 14px/1.5 "Inter", "Segoe UI", system-ui, sans-serif;
+  font-synthesis: none;
+  color: var(--ink);
+  background: #fff;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3, p, dl { margin: 0 }
+body { min-width: 320px }
+p { color: var(--soft) }
+button, input, select { font: inherit; color: inherit }
+button, a, summary { cursor: pointer }
+a { color: var(--blue); text-decoration: none; font-weight: 550 }
+a:hover { text-decoration: underline }
+button, input, select, .kit a {
+  border-radius: 8px;
+  background: white;
+  border: 1px solid #cfdae7;
+  min-height: 40px;
+  padding: 8px 14px;
+}
+button, .brand, .section-heading, h2, .formats, .tabs, footer, footer span, .zoom,
+header, #plan-badge, .toolbar, .file-row, .kit { display: flex; align-items: center; gap: 8px }
+i[data-icon] { display: inline-flex; width: 18px; height: 18px; flex: none }
+i svg { width: 100%; height: 100% }
+button { font-weight: 550; justify-content: center; transition: background 140ms }
+button:hover:not(:disabled) { background: var(--muted) }
+button:disabled { color: #8090a5; cursor: default }
+button.primary { background: var(--blue); color: #fff; border-color: transparent }
+button.primary:hover:not(:disabled) { background: #104cb9 }
+button.primary:disabled { background: #e5ebf3; color: #687993 }
+button.plain, .link { border: 0; color: var(--soft); background: transparent; padding: 6px 9px }
+button.link { color: var(--blue); font-size: 13px; padding-inline: 0 }
+button.link:hover:not(:disabled) { background: transparent; text-decoration: underline }
+.wide { margin-top: 10px; width: 100%; min-height: 43px }
+:focus-visible { outline: 3px solid #0752ad; outline-offset: 2px }
+#sheet:focus-visible, #waiting:focus-visible { outline-offset: -4px }
+input, select { border-color: #6b7c92 }
+.object-choice { display: block; margin: 0 0 14px }
+.object-choice select { width: 100%; margin-top: 6px }
+#placement .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end }
+#placement { margin-top: 14px }
+#placement input { display: block; width: 100%; min-width: 0; margin-top: 4px }
+header {
+  height: 68px;
+  padding: 0 25px;
+  border-bottom: 1px solid var(--line);
+  gap: 18px;
+}
+.brand { font-size: 21px; font-weight: 750; letter-spacing: -.7px; gap: 0 }
+.brand > svg { margin-right: 10px }
+.brand span { font-weight: 420; color: var(--soft); margin-left: 6px }
+#project-status-text {
+  margin-right: auto;
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+main {
+  height: calc(100dvh - 68px);
+  display: grid;
+  grid-template-columns: clamp(330px, 26vw, 385px) minmax(0, 1fr);
+}
+aside { overflow: auto; border-right: 1px solid var(--line); padding: 26px 24px 18px }
+h1 { font-size: 23px; line-height: 1.3; letter-spacing: -.65px }
+h2 { font-size: 16px; letter-spacing: -.2px }
+.intro { margin: 7px 0 20px; line-height: 1.6; overflow-wrap: anywhere }
+.dropzone {
+  width: 100%;
+  background: #f5f9ff;
+  border: 1.5px dashed #94b7ef;
+  flex-direction: column;
+  gap: 3px;
+  padding: 23px 8px;
+  font-weight: 420;
+  color: var(--soft);
+  font-size: 13px;
+  border-radius: 12px;
+}
+.dropzone:hover:not(:disabled), .dropzone.is-over { background: #eaf2ff; border-color: var(--blue) }
+.dropzone strong { font-size: 15px; color: var(--ink) }
+.dropzone b, .section-heading button { color: var(--blue) }
+.drop-icon {
+  width: 44px;
+  height: 44px;
+  color: var(--blue);
+  background: #e3eeff;
+  display: grid;
+  place-items: center;
+  margin-bottom: 9px;
+  border-radius: 12px;
+}
+.drop-icon i { width: 25px; height: 25px }
+.formats { margin: 12px 0 19px; font-size: 12px; color: var(--soft); line-height: 1.55 }
+.formats i, footer i { width: 15px; height: 15px }
+#file-list { max-height: 112px; overflow-y: auto }
+.file-row { padding: 6px 0; font-size: 13px }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 }
+.file-kind { color: var(--blue); background: var(--light); padding: 2px 5px; border-radius: 4px }
+.file-meta, .file-kind { font-size: 11px }
+.section-heading, .toolbar, footer { justify-content: space-between }
+#selection { margin-bottom: 14px }
+#pipeline, #calibration {
+  margin: 24px 0 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 22px
+}
+#progress-percent, #stage-list { color: var(--soft); font-size: 13px }
+.track { background: #edf1f6; height: 4px; margin: 14px 0 18px; border-radius: 4px }
+#progress-value { height: 100%; background: var(--blue); border-radius: inherit }
+#stage-list { list-style: none; padding: 0; counter-reset: stage }
+#stage-list li { display: flex; gap: 12px; align-items: center; position: relative }
+#stage-list li + li { margin-top: 15px }
+#stage-list li::before {
+  counter-increment: stage;
+  content: counter(stage);
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 12px;
+}
+#stage-list li + li::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: -15px;
+  height: 15px;
+  border-left: 1px solid var(--line);
+}
+#stage-list li[data-state=active] { color: var(--blue); font-weight: 600 }
+#stage-list li[data-state=active]::before { background: var(--blue); color: white }
+#stage-list li[data-state=done]::before { content: '✓'; background: #dcf6ec; color: #087856 }
+#stage-list li[data-state=requires_gpu] { color: #97530e; font-weight: 600 }
+#stage-list li[data-state=failed], #error, #processing-note[data-state=error] { color: var(--red) }
+#processing-note:not(:empty), #error:not(:empty) {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.workspace { min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto }
+.toolbar { padding: 12px 22px; border-bottom: 1px solid var(--line) }
+.tabs { padding: 4px; background: #eff3f8; border-radius: 10px; gap: 2px }
+.tabs button {
+  min-height: 34px;
+  padding: 6px 14px;
+  background: transparent;
+  border: 0;
+  font-size: 13px
+}
+button[aria-pressed=true] { color: var(--blue); background: white; box-shadow: 0 1px 4px #10294921 }
+.downloads { position: relative }
+#menu {
+  max-height: calc(100dvh - 145px);
+  overflow-y: auto;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 7px);
+  width: 192px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 20px #142c5219;
+  padding: 5px;
+  z-index: 5;
+}
+#menu a { display: block; color: var(--ink); padding: 9px 13px; border-radius: 6px }
+#menu a:hover { background: var(--light); text-decoration: none }
+#menu a[aria-disabled=true] { display: none }
+.drawing {
+  background: radial-gradient(#cdd7e5 .85px, transparent 1px) 0 0/18px 18px, #f1f5fa;
+  overflow: hidden;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+#sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+#sheet:active { cursor: grabbing }
+#plan-image {
+  max-height: calc(100% - 106px);
+  max-width: calc(100% - 90px);
+  box-shadow: 0 6px 24px #19325314, 0 1px 4px #19325319;
+  background: white;
+  transform-origin: center;
+}
+#plan-badge, .zoom {
+  position: absolute;
+  border: 1px solid #d8e1ec;
+  background: #fff;
+  box-shadow: 0 2px 5px #1029490a;
+  border-radius: 8px;
+  font-size: 13px;
+}
+#plan-badge { left: 20px; top: 16px; padding: 6px 11px; color: #3a536f; max-width: 78% }
+#plan-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.zoom { right: 18px; bottom: 14px; gap: 1px; padding: 3px; font-variant-numeric: tabular-nums }
+.zoom button { min-height: 32px; width: 34px; padding: 4px; border: none }
+#fit { border-left: 1px solid var(--line); border-radius: 0 5px 5px 0; margin-left: 4px }
+#zoom-value { width: 50px; text-align: center }
+footer {
+  font-size: 12px;
+  color: var(--soft);
+  padding: 10px 21px;
+  border-top: 1px solid var(--line)
+}
+#editor-view, #viewport { min-height: 0; height: 100%; width: 100%; overflow: hidden }
+#viewport canvas { display: block; touch-action: none }
+#waiting, #empty, dialog {
+  padding: 32px;
+  width: min(500px, 92%);
+  background: white;
+  box-shadow: 0 5px 20px #1932530f;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+#empty { text-align: center }
+#empty h2 { justify-content: center }
+#empty > i { width: 34px; height: 34px; color: var(--blue) }
+.eyebrow { color: var(--blue); letter-spacing: 1px; font-weight: 650; font-size: 12px }
+#waiting h2, #empty h2, dialog h2 { font-size: 21px; margin: 7px 0 }
+#waiting ol { padding-left: 20px }
+#waiting li { margin: 15px 0 }
+#waiting a { display: flex; align-items: center; min-height: 36px; margin-top: 6px }
+#waiting, #empty { max-height: 95%; overflow: auto }
+dialog::backdrop { background: #10223f5c }
+dialog h3 { font-size: 15px; margin: 19px 0 6px }
+dialog form { float: right }
+.kit, details { margin-top: 14px; font-size: 13px }
+code { font-size: .93em; overflow-wrap: anywhere; color: #274575 }
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 10px;
+  font-variant-numeric: tabular-nums
+}
+dt { color: var(--soft) }
+dd { font-weight: 600; text-align: right; margin: 0; overflow-wrap: anywhere }
+.notice { padding: 12px; background: #fff5e2; color: #8f5011; border-radius: 8px; font-size: 13px;
+  margin-top: 18px }
+.notice[data-state=ok] { color: #12624d; background: #e1f6ed }
+label { display: block; font-size: 13px; font-weight: 600; margin: 15px 0 6px }
+label span { font-weight: 400; color: var(--soft) }
+input, select { min-width: 0; width: 100%; font-size: 13px; padding-inline: 9px }
+.fields { display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px }
+#calibration p, output { color: var(--soft); font-size: 13px; display: block; margin-top: 9px }
+output[data-state=error] { color: var(--red) }
+#panel dl { margin: 24px 0 }
+#section-option { display: flex; align-items: center; gap: 9px; color: var(--blue);
+  background: var(--light); padding: 12px; border-radius: 8px; margin-bottom: 20px; cursor: pointer }
+#section-option input { width: 16px; height: 16px; min-height: 0; accent-color: var(--blue) }
+#scan-tools .fields + .fields, #slice-tools[hidden] + .fields { margin-top: 14px }
+#ply-options { display: flex; align-items: center; gap: 10px; white-space: nowrap }
+#ply-options select { flex: 1 }
+#scan-tools .fields { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+#scan-tools button { padding-inline: 5px; font-size: 13px }
+#scan-tools button[aria-pressed=true] { background: var(--light); color: var(--blue);
+  border-color: #83acf0 }
+#slice-tools { margin: 22px 0; font-size: 13px }
+#slice-tools label { display: flex; align-items: center; justify-content: space-between }
+#slice-label { font-variant-numeric: tabular-nums; color: var(--blue); margin: 0 }
+#slice { width: 100%; padding: 0; margin: 0; min-height: 24px; accent-color: var(--blue) }
+@media (min-width: 761px) and (max-height: 830px) {
+  aside { padding: 18px 22px }
+  .dropzone { padding: 15px 8px }
+  .intro { margin-bottom: 14px }
+  #pipeline { margin: 17px 0 6px; padding-top: 14px }
+  #stage-list li + li { margin-top: 10px }
+  #stage-list li + li::after { height: 10px; top: -10px }
+}
+@media (min-width: 761px) and (max-height: 520px) {
+  main { min-height: 458px }
+}
+@media (max-width: 760px) {
+  header { height: 58px; padding: 0 14px; gap: 7px }
+  .brand { font-size: 18px; margin-right: auto }
+  .brand svg { width: 27px; margin-right: 7px }
+  #project-status-text, #canvas-help, #new-project i { display: none }
+  #help, #new-project { font-size: 12px; padding: 5px 8px; min-height: 34px }
+  #help { font-size: 0; gap: 0 }
+  main { display: flex; flex-direction: column; height: auto }
+  aside { overflow: visible; padding: 17px; border-right: 0 }
+  h1 { font-size: 21px }
+  .intro { margin-bottom: 12px }
+  .dropzone { padding: 15px 0 }
+  .drop-icon { margin-bottom: 4px }
+  #pipeline { margin-top: 14px; padding-top: 12px }
+  .workspace { height: max(500px, 69dvh); border-top: 1px solid var(--line) }
+  .toolbar { padding: 10px }
+  .toolbar button { font-size: 12px; padding: 5px 8px; gap: 5px }
+  .tabs i, #export i:last-child { display: none }
+  #plan-image { max-width: calc(100% - 24px) }
+  #plan-badge { left: 10px; top: 10px }
+  .zoom { right: 10px; bottom: 10px }
+  #waiting, dialog { padding: 19px }
+  body[data-view=plan] .workspace, body[data-view=waiting] .workspace { order: -1 }
+  body[data-view=waiting] .workspace { height: auto; grid-template-rows: auto auto auto }
+  #waiting { max-height: none; margin-block: 16px; padding: 14px 12px }
+  body[data-view=model] .workspace { order: -1; height: 55dvh }
+  input, select { font-size: 16px }
+}
+#menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 13px;
+  text-align: left;
+  border: none;
+  color: var(--ink);
+}

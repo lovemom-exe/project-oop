@@ -83,6 +83,11 @@ def _cmd_align(args: argparse.Namespace) -> None:
     )
     sd = SceneDir(args.scene_dir)
     cloud, transform = pipeline.to_room_frame(sd, Reconstruction.load(sd.recon), force=True)
+    if args.scale == "aruco":
+        estimator = pipeline.scale_estimator
+        print(
+            f"ArUco: {len(estimator.observations())} lần đo, độ lệch {estimator.relative_std:.2%}"
+        )
     lo, hi = cloud.bounds(0.5)
     print(f"Hệ số tỉ lệ {transform.scale:.4f}; hộp bao (m): {(hi - lo).round(3).tolist()}")
 

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -8 420 233" fill="none"
+  stroke="#456ef0" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="glass" x2=".9" y2="1">
+      <stop stop-color="#aac7ff"/>
+      <stop offset=".6" stop-color="#eaf5ff"/>
+      <stop offset="1" stop-color="#b2d0ff"/>
+    </linearGradient>
+    <pattern id="tile" width="40" height="20" patternUnits="userSpaceOnUse">
+      <path d="M0 10 20 0 40 10 20 20Z" stroke="#ccdaff" stroke-width=".65"/>
+    </pattern>
+    <filter id="blur" x="-40%" y="-50%" width="180%" height="220%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <g id="panel">
+      <path d="M0 0h36v52H0z" fill="url(#glass)"/>
+      <path d="M5 36 26 4M10 39 31 7" stroke="white" opacity=".75"/>
+      <path d="M0 40h36"/>
+    </g>
+  </defs>
+  <path d="M70 124 190 64 350 144 230 204Z" fill="#92afff" stroke="none" filter="url(#blur)"/>
+  <g stroke="#90abfa" stroke-width=".85">
+    <path d="m36 124 154-77 192 96M31 96l196 98 160-80M190 0v69M70 36v103M350 58v99"
+      stroke-dasharray="3 5"/>
+    <path d="m52 128 160 80m-160-84v8m160 72v8m35-4 120-60m0-4v8m-120 52v8"/>
+  </g>
+  <path d="M70 110v8l160 80v-8Z" fill="#aec6ff"/>
+  <path d="M230 190v8l120-60v-8Z" fill="#7399fb"/>
+  <path d="M70 110 190 50 350 130 230 190Z" fill="#fff"/>
+  <path d="M70 110 190 50 350 130 230 190Z" fill="url(#tile)"/>
+  <g transform="matrix(1 -.5 0 1 70 56)">
+    <path d="M0 0h120v54H0z" fill="#f6faff"/>
+    <path d="M0 0l-7-7h120l7 7Z" fill="white"/>
+    <path d="M0 0v54l-7-7V-7Z" fill="#b3caff"/>
+    <g transform="translate(4 3) scale(1 .86)">
+      <use href="#panel"/><use href="#panel" x="38"/><use href="#panel" x="76"/>
+    </g>
+  </g>
+  <g transform="matrix(1 .5 0 1 190 -4)">
+    <path d="M0 0h160v54H0z" fill="#dce8ff"/>
+    <path d="M0 0l7-7h160l-7 7Z" fill="white"/>
+    <path d="M160 0v54l7-7V-7Z" fill="#86abff"/>
+    <g transform="translate(9 4) scale(1 .83)">
+      <use href="#panel"/><use href="#panel" x="38"/><use href="#panel" x="76"/>
+    </g>
+    <path d="M130 54V12h21v42" fill="#f3f8ff"/>
+    <path d="M130 12l5 3v39m10-19v6"/>
+  </g>
+  <g transform="matrix(1 .5 0 1 126 56)">
+    <path d="M0 0h66v26H0Z" fill="#f3f7ff"/>
+    <path d="M0 0l5-5h66l-5 5Z" fill="white"/>
+    <path d="M66 0l5-5v26l-5 5Z" fill="#9bbbff"/>
+  </g>
+  <g transform="matrix(1 -.5 0 1 259 139)">
+    <path d="M0 0h60v36H0Z" fill="url(#glass)" opacity=".82"/>
+    <path d="M20 0v36M40 0v36M0 0l-4-4h60l4 4Z" fill="white"/>
+    <path d="M0 0v36l-4-4V-4Z" fill="#94b5ff"/>
+  </g>
+  <path d="M70 110 230 190 350 130M70 110V56L190-4 350 76v54"
+    stroke-dasharray="4 4" opacity=".45"/>
+  <g fill="white" stroke-width="1.5">
+    <circle cx="70" cy="110" r="3"/><circle cx="230" cy="190" r="3"/>
+    <circle cx="350" cy="130" r="3"/>
+  </g>
+</svg>

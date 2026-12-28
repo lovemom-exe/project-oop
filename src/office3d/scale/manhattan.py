@@ -63,7 +63,8 @@ class ManhattanAligner(FrameAligner):
             raise ValueError("không có mặt sàn phù hợp hướng lên; hãy kiểm tra --up")
         rotation = self._rotation(fits, horizontal, up)
         rotated = points @ rotation.T
-        floor = min(float(np.median(rotated[fit.inliers, 2])) for fit in horizontal)
+        # RANSAC có thể chỉ giữ trần hoặc mặt bàn. Tìm sàn trong dải thấp của toàn cảnh.
+        floor = self._boundary_origin(rotated[:, 2])
         origin = [self._boundary_origin(rotated[:, axis]) for axis in (0, 1)]
         return Similarity(rotation=rotation, translation=-np.array([*origin, floor]))
 
@@ -93,10 +94,22 @@ class ManhattanAligner(FrameAligner):
         self, fits: list[PlaneFit], horizontal: list[PlaneFit], up: np.ndarray
     ) -> np.ndarray:
         """Hàng của ma trận là trục phòng: z từ mặt ngang, x từ bức tường lớn nhất."""
-        z_axis = sum(
-            fit.plane.normal * np.sign(fit.plane.normal @ up) * fit.support for fit in horizontal
-        )
-        z_axis = self._unit(z_axis)
+        # --up là trục trọng lực đã biết. Với camera, chỉ gộp các mặt đồng hướng
+        # với mặt ngang có nhiều điểm nhất để trần nghiêng không kéo lệch sàn.
+        z_axis = up
+        if self.up_hint is None:
+            dominant = self._largest_normal(horizontal)
+            consistent = [
+                fit
+                for fit in horizontal
+                if abs(fit.plane.normal @ dominant) >= np.cos(np.deg2rad(3))
+            ]
+            z_axis = self._unit(
+                sum(
+                    fit.plane.normal * np.sign(fit.plane.normal @ up) * fit.support
+                    for fit in consistent
+                )
+            )
         walls = [fit for fit in fits if abs(fit.plane.normal @ z_axis) < 0.15]
         if not walls:
             raise ValueError("không tìm được tường đứng")

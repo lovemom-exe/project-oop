@@ -37,25 +37,25 @@ const ROOM_PRESETS = [
   {
     id: '__local_rect__',
     title: 'Văn phòng chuẩn',
-    meta: '5.2 × 3.8 m · 6 món',
+    meta: '5.2 × 3.8 m, 6 món',
     file: './sample-layout.json',
   },
   {
     id: '__local_l__',
     title: 'Studio chữ L',
-    meta: '5.6 × 4.4 m · 7 món',
+    meta: '5.6 × 4.4 m, 7 món',
     file: './sample-l-layout.json',
   },
   {
     id: '__local_meeting__',
     title: 'Phòng họp lớn',
-    meta: '6.4 × 4.2 m · 10 món',
+    meta: '6.4 × 4.2 m, 10 món',
     file: './sample-meeting-layout.json',
   },
   {
     id: '__local_cowork__',
     title: 'Co-working mở',
-    meta: '7.0 × 4.8 m · 10 món',
+    meta: '7.0 × 4.8 m, 10 món',
     file: './sample-cowork-layout.json',
   },
 ];
@@ -63,9 +63,10 @@ const ROOM_PRESETS = [
 // --- Khởi tạo khung cảnh Three.js ------------------------------------------------------
 
 const viewport = document.getElementById('viewport');
+const topbarHeight = () => document.getElementById('topbar')?.offsetHeight || 56;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, Math.max(1, window.innerHeight - 56));
+renderer.setSize(window.innerWidth, Math.max(1, window.innerHeight - topbarHeight()));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -97,7 +98,7 @@ scene.add(fillLight);
 
 const camera = new THREE.PerspectiveCamera(
   46,
-  window.innerWidth / Math.max(1, window.innerHeight - 56),
+  window.innerWidth / Math.max(1, window.innerHeight - topbarHeight()),
   0.05,
   250,
 );
@@ -781,9 +782,9 @@ function renderServerRoomsList() {
     const info = document.createElement('div');
     info.className = 'server-room-info';
     const meta = sc.summary
-      ? `${sc.summary.dimensions[0].toFixed(1)} × ${sc.summary.dimensions[1].toFixed(1)} m · ${sc.summary.object_count} món`
+      ? `${sc.summary.dimensions[0].toFixed(1)} × ${sc.summary.dimensions[1].toFixed(1)} m, ${sc.summary.object_count} món`
       : sc.has_video && sc.frame_count > 0
-        ? `Video · ${sc.frame_count} ảnh (chờ dựng 3D)`
+        ? `Video, ${sc.frame_count} ảnh (chờ dựng 3D)`
         : sc.has_video
           ? 'Đã tải Video (chờ dựng 3D)'
           : sc.frame_count > 0
@@ -793,7 +794,7 @@ function renderServerRoomsList() {
     info.addEventListener('click', () => selectSceneById(sc.id));
 
     const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:4px;align-items:center;flex-shrink:0';
+    actions.className = 'server-room-actions';
 
     if (!sc.has_layout && (sc.has_video || sc.frame_count > 0)) {
       const reconBtn = document.createElement('button');
@@ -864,7 +865,7 @@ function renderObjectList(collidingIds, selectedId) {
     if (collidingIds.has(item.id)) classes.push('colliding');
     row.className = classes.join(' ');
     row.innerHTML = `
-      <span>${item.id} · ${getCategoryLabel(item.category)}</span>
+      <span>${getCategoryLabel(item.category)} (${item.id})</span>
       <span class="object-tag">${item.size[0].toFixed(1)}×${item.size[1].toFixed(1)} m</span>
     `;
     row.addEventListener('click', () => {
@@ -893,7 +894,7 @@ function renderInspector() {
     ['Rộng × Sâu', `${fmt(b.maxX - b.minX)} × ${fmt(b.maxY - b.minY)} m`],
     ['Diện tích sàn', `${area.toFixed(2)} m²`],
     ['Chiều cao trần', `${fmt(layout.room.height)} m`],
-    ['Tường / Cửa', `${layout.room.walls.length} tường · ${layout.room.openings.length} cửa`],
+    ['Tường / Cửa', `${layout.room.walls.length} tường, ${layout.room.openings.length} cửa`],
   ];
   statsEl.innerHTML = stats
     .map(([k, v]) => `<div class="stat-box"><span>${k}</span><strong>${v}</strong></div>`)
@@ -910,7 +911,7 @@ function renderInspector() {
   }
 
   fieldset.disabled = false;
-  selLabel.textContent = `${item.id} · ${getCategoryLabel(item.category)}`;
+  selLabel.textContent = `${getCategoryLabel(item.category)} (${item.id})`;
   document.getElementById('num-x').value = fmt(item.center[0]);
   document.getElementById('num-y').value = fmt(item.center[1]);
   document.getElementById('num-sx').value = fmt(item.size[0]);
@@ -1512,8 +1513,8 @@ function renderMarkerStudio() {
       const url = api.markerUrl(id, mm, dpi);
       card.innerHTML = `
         <img src="${url}" alt="ArUco ID ${id}" />
-        <div style="font-size:11px;font-weight:600;margin-bottom:4px">ID #${id} (${mm} mm)</div>
-        <a class="btn btn-sm" style="text-decoration:none" href="${url}" download="aruco_4x4_0${id}_${mm}mm.png">Tải PNG</a>
+        <div class="aruco-label">ID #${id} (${mm} mm)</div>
+        <a class="btn btn-sm btn-link" href="${url}" download="aruco_4x4_0${id}_${mm}mm.png">Tải PNG</a>
       `;
     } else {
       const canvas = drawArucoCanvas(ARUCO_4X4_BITS[id]);
@@ -1524,7 +1525,7 @@ function renderMarkerStudio() {
         canvas.toBlob((b) => b && downloadBlob(b, `aruco_4x4_0${id}_${mm}mm.png`));
       });
       const label = document.createElement('div');
-      label.style.cssText = 'font-size:11px;font-weight:600;margin-bottom:4px';
+      label.className = 'aruco-label';
       label.textContent = `ID #${id} (${mm} mm)`;
       card.append(canvas, label, dlBtn);
     }
@@ -1557,7 +1558,7 @@ function renderServerFrames(scMeta) {
   }
   const markers = scMeta.detected_marker_ids ?? [];
   summary.textContent = `${frames.length} khung hình${
-    markers.length ? ` · Marker ID: ${markers.map((m) => `#${m}`).join(', ')}` : ''
+    markers.length ? `, Marker ID: ${markers.map((m) => `#${m}`).join(', ')}` : ''
   }`;
   gallery.innerHTML = frames
     .slice(0, 60)
@@ -1970,6 +1971,16 @@ document.getElementById('btn-create-scene').addEventListener('click', async () =
 const mediaDrop = document.getElementById('media-dropzone');
 const mediaInput = document.getElementById('media-file-input');
 mediaDrop.addEventListener('click', () => mediaInput.click());
+mediaDrop.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    mediaInput.click();
+  }
+});
+for (const trigger of document.querySelectorAll('[data-file-trigger]')) {
+  trigger.addEventListener('click', () =>
+    document.getElementById(trigger.dataset.fileTrigger).click());
+}
 mediaInput.addEventListener('change', (e) => handleMediaFiles(e.target.files));
 mediaDrop.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -1991,32 +2002,32 @@ function renderPipelineView() {
 
   const steps = [
     {
-      title: '1 · Khung hình',
+      title: 'Bước 1: Khung hình',
       desc: sc ? `${sc.frame_count} ảnh` : `${localFrames.length} ảnh`,
       ready: Boolean(sc?.frame_count > 0 || localFrames.length > 0),
     },
     {
-      title: '2 · Tái tạo 3D',
+      title: 'Bước 2: Tái tạo 3D',
       desc: sc?.has_recon ? 'Đã có recon/' : 'Chưa có recon/',
       ready: Boolean(sc?.has_recon),
     },
     {
-      title: '3 · Đám mây mét',
+      title: 'Bước 3: Đám mây mét',
       desc: sc?.has_points_metric ? 'points_metric.ply' : 'Chưa có .ply',
       ready: Boolean(sc?.has_points_metric),
     },
     {
-      title: '4 · Mặt bằng',
+      title: 'Bước 4: Mặt bằng',
       desc: layout ? `${layout.room.walls.length} tường` : 'Chưa dựng',
       ready: Boolean(layout),
     },
     {
-      title: '5 · Nội thất',
+      title: 'Bước 5: Nội thất',
       desc: layout ? `${layout.objects.length} món` : '0 món',
       ready: Boolean(layout && layout.objects.length > 0),
     },
     {
-      title: '6 · Xuất 3D',
+      title: 'Bước 6: Xuất 3D',
       desc: sc?.has_glb ? 'JSON + GLB' : 'Sẵn sàng xuất',
       ready: Boolean(localMode || sc?.has_layout),
     },
@@ -2325,7 +2336,15 @@ window.addEventListener('keydown', (e) => {
     else select(null);
     return;
   }
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLSelectElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target?.isContentEditable
+  ) {
+    return;
+  }
+  if (document.getElementById('view-editor').hidden) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'z' || e.key === 'Z')) {
     e.preventDefault();
@@ -2349,7 +2368,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
-  const h = Math.max(1, window.innerHeight - 56);
+  const h = Math.max(1, window.innerHeight - topbarHeight());
   camera.aspect = window.innerWidth / h;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, h);

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Office3D | Home Planner</title>
+  <link rel="icon" href="./logo.svg">
+  <link rel="stylesheet" href="./planner.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="./logo.svg" alt="" width="36" height="36">
+      <h1>Office3D</h1><span>Home Planner</span>
+    </div>
+    <div class="switch views" role="group" aria-label="Chế độ xem">
+      <button id="view-plan"><i data-icon="layout"></i>Mặt bằng 2D</button>
+      <button id="view-model"><i data-icon="cube"></i>Mô hình 3D</button>
+    </div>
+    <div class="actions">
+      <button id="help" title="Hướng dẫn sử dụng" aria-label="Hướng dẫn sử dụng">
+        <i data-icon="help"></i>
+      </button>
+      <button id="open-file" aria-label="Mở tệp" title="Mở tệp PLY hoặc JSON">
+        <i data-icon="folder"></i><span>Mở tệp</span>
+      </button>
+      <button id="export" class="primary" aria-expanded="false">
+        <i data-icon="download"></i>Xuất tệp<i data-icon="down"></i>
+      </button>
+      <div id="menu" hidden>
+        <button id="print">In A4 / Lưu PDF</button>
+        <a id="floorplan-note"></a>
+        <a id="section-note"></a>
+        <a id="floorplan-png-note"></a>
+        <a id="download-layout" download="layout.json">Tải JSON</a>
+        <a id="glb-note"></a>
+        <a id="scan-note"></a>
+      </div>
+    </div>
+  </header>
+  <main>
+    <aside>
+      <nav aria-label="Công cụ">
+        <button data-panel="sources"><i data-icon="folder"></i>Dữ liệu</button>
+        <button data-panel="room"><i data-icon="settings"></i>Thông số</button>
+        <button data-panel="furnish"><i data-icon="chair"></i>Nội thất</button>
+      </nav>
+      <div class="side-scroll">
+        <section id="sources">
+          <h2>Nhập dữ liệu</h2>
+          <input id="open" type="file" accept=".ply,.json" hidden aria-label="Tệp phòng">
+          <button id="dropzone">
+            <i data-icon="cloud"></i>
+            <strong>Thả tệp hoặc <span>chọn từ máy</span></strong>
+            <small>PLY đến 64 MB / JSON đến 2 MB</small>
+          </button>
+          <label class="between">Trục đứng PLY
+            <select id="up"><option value="z">Z dương</option><option value="y">Y dương</option>
+            </select>
+          </label>
+          <div class="section-head">
+            <h2>Phòng mẫu</h2>
+            <button id="new-project"><i data-icon="plus"></i>Tạo phòng</button>
+          </div>
+          <div id="presets"></div>
+          <p class="privacy"><i data-icon="shield"></i>Tệp được xử lý trên máy của bạn.</p>
+        </section>
+        <section id="room" hidden>
+          <h2>Thông số phòng</h2>
+          <dl id="stats"></dl>
+          <div id="point-count"></div>
+          <div class="notice" id="accuracy"></div>
+          <div class="notice" id="weak-walls" hidden></div>
+          <form id="calibration">
+            <h2>Đối chiếu kích thước</h2>
+            <p>Chọn mã tường trên bản vẽ và nhập số đo thực tế bằng mét.</p>
+            <label for="reference">Tường làm chuẩn</label>
+            <div class="pair">
+              <select id="reference"></select>
+              <input aria-label="Chiều dài chuẩn" id="measured" type="number"
+                min="0.001" step="any" placeholder="Mét" required>
+            </div>
+            <label for="control">Tường kiểm tra (tuỳ chọn)</label>
+            <div class="pair">
+              <select id="control"></select>
+              <input aria-label="Chiều dài kiểm tra" id="actual" type="number"
+                min="0.001" step="any" placeholder="Mét">
+            </div>
+            <output id="comparison"></output>
+            <button id="apply" class="primary" type="submit" disabled>Cập nhật tỉ lệ</button>
+          </form>
+        </section>
+        <section id="furnish" hidden>
+          <label class="object-choice" hidden>Chọn đồ vật
+            <select id="object-picker"></select>
+          </label>
+          <div id="selection" hidden>
+            <div class="section-head">
+              <h2 id="selected-name"></h2>
+              <button id="deselect" aria-label="Bỏ chọn" title="Bỏ chọn">
+                <i data-icon="close"></i>
+              </button>
+            </div>
+            <form id="properties">
+              <div id="numbers"></div>
+              <div class="row">
+                <button id="duplicate" type="button" title="Nhân bản" aria-label="Nhân bản">
+                  <i data-icon="copy"></i>
+                </button>
+                <button id="delete" type="button" title="Xoá đồ vật" aria-label="Xoá đồ vật">
+                  <i data-icon="trash"></i>
+                </button>
+                <button type="submit" class="primary">Áp dụng</button>
+              </div>
+            </form>
+          </div>
+          <p id="conflicts" role="status"></p>
+          <h2>Thư viện nội thất</h2>
+          <p id="simulation" hidden>Đồ thêm chỉ nằm trong phương án bố trí.
+            Bản quét gốc vẫn được giữ riêng.</p>
+          <div id="catalog"></div>
+        </section>
+      </div>
+    </aside>
+    <section id="workspace" aria-label="Không gian thiết kế">
+      <div class="canvas-head">
+        <div class="identity">
+          <div class="row"><h2 id="title"></h2><span id="kind"></span></div>
+          <div id="metrics"></div>
+        </div>
+        <div class="switch" id="camera-tools">
+          <button id="perspective">Góc nghiêng</button>
+          <button id="overhead">Nhìn từ trên</button>
+        </div>
+      </div>
+      <div id="editor-view">
+        <div id="viewport"></div>
+        <svg id="dimensions" aria-hidden="true"></svg>
+        <div id="measure-label" hidden></div>
+      </div>
+      <div id="drawing" hidden>
+        <div id="sheet"><img id="plan-image" alt="Mặt bằng" draggable="false"></div>
+        <div id="plan-badge"><span id="plan-name"></span></div>
+        <div id="zoom" class="tools">
+          <button id="minus" aria-label="Thu nhỏ"><i data-icon="minus"></i></button>
+          <span id="zoom-value"></span>
+          <button id="plus" aria-label="Phóng to"><i data-icon="plus"></i></button>
+          <button id="fit" aria-label="Vừa khung"><i data-icon="fit"></i></button>
+        </div>
+      </div>
+      <div id="layers" hidden>
+        <label id="section-option"><input type="checkbox" id="show-section">Hiện điểm quét</label>
+        <div id="scan-tools">
+          <div class="switch">
+            <button id="scan-view">Bản quét</button>
+            <button id="shell-view">Khung phòng</button>
+          </div>
+          <label id="slice-tools">Mặt cắt
+            <input type="range" id="slice" min="0.05" step="0.01"><output id="slice-label"></output>
+          </label>
+        </div>
+      </div>
+      <div class="work-tools">
+        <div class="tools">
+          <button id="undo" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">
+            <i data-icon="undo"></i>
+          </button>
+          <button id="redo" title="Làm lại (Ctrl+Shift+Z)" aria-label="Làm lại">
+            <i data-icon="redo"></i>
+          </button>
+          <div id="edit-tools">
+            <button id="mode-translate" title="Di chuyển (G)" aria-label="Di chuyển">
+              <i data-icon="move"></i><span>Di chuyển</span>
+            </button>
+            <button id="mode-rotate" title="Xoay (R)" aria-label="Xoay">
+              <i data-icon="rotate"></i><span>Xoay</span>
+            </button>
+            <button id="mode-measure" title="Đo trên sàn (M)" aria-label="Đo trên sàn">
+              <i data-icon="ruler"></i><span>Đo</span>
+            </button>
+          </div>
+        </div>
+        <div id="model-zoom" class="tools">
+          <button id="out" aria-label="Thu nhỏ mô hình"><i data-icon="minus"></i></button>
+          <button id="in" aria-label="Phóng to mô hình"><i data-icon="plus"></i></button>
+          <button id="center" aria-label="Căn lại góc nhìn" title="Căn lại góc nhìn">
+            <i data-icon="fit"></i>
+          </button>
+        </div>
+      </div>
+      <p id="hint"></p>
+      <div id="status" role="status" hidden></div>
+      <div id="busy" hidden role="status"></div>
+      <div id="drop-overlay" hidden>Thả PLY hoặc JSON để mở phòng</div>
+    </section>
+  </main>
+  <dialog id="create" aria-labelledby="create-title">
+    <button class="close" aria-label="Đóng"><i data-icon="close"></i></button>
+    <h2 id="create-title">Tạo phòng mới</h2>
+    <form id="room-form">
+      <label>Tên phòng<input name="name" required maxlength="64" value="Phòng mới"></label>
+      <label>Hình dạng
+        <select name="shape"><option value="rect">Chữ nhật</option>
+          <option value="l_shape">Chữ L</option></select>
+      </label>
+      <div class="row">
+        <label>Rộng (m)<input name="width" type="number" value="6" required
+          step=".01" min="2" max="60"></label>
+        <label>Sâu (m)<input name="depth" type="number" value="4.5" required
+          step=".01" min="2" max="60"></label>
+        <label>Cao (m)<input name="height" type="number" value="2.8" required
+          step=".01" min="1.8" max="15"></label>
+      </div>
+      <label class="check">
+        <input type="checkbox" name="doors">Thêm cửa đi và cửa sổ mẫu
+      </label>
+      <button class="primary" type="submit">Tạo phòng</button>
+    </form>
+  </dialog>
+  <dialog id="help-dialog" aria-labelledby="help-dialog-title">
+    <button class="close" aria-label="Đóng"><i data-icon="close"></i></button>
+    <h2 id="help-dialog-title">Hướng dẫn Home Planner</h2>
+    <h3>Mở phòng thật</h3>
+    <p>Kéo thả một tệp PLY theo mét, tối đa 1,5 triệu điểm XYZ hoặc XYZRGB.
+      Chọn Z dương cho S3DIS. Cần một phòng chữ nhật đã căn trục, thấy đủ sàn, trần và tường.</p>
+    <p>Với ảnh hay video, chạy Kaggle hoặc Colab trước. Giải nén kết quả và mở layout.json
+      phiên bản 0.1. Phòng chữ L cần dựng từ pipeline Python hoặc tạo thủ công.</p>
+    <h3>Kiểm tra tỉ lệ</h3>
+    <p>So mặt bằng với lớp điểm quét, rồi nhập hai cạnh đã đo ở Thông số.
+      Trong 3D, nhấn M và chọn hai điểm để đo trên mặt sàn.</p>
+    <h3>Bố trí nội thất</h3>
+    <p>Chọn đồ vật trong danh sách để nhập toạ độ và góc xoay. Trên mặt bằng 2D,
+      dùng phím mũi tên để dịch, + và − để thu phóng, Home để vừa khung.</p>
+    <p>Chọn đồ trong thư viện và kéo tay cầm để di chuyển (G) hay xoay (R).
+      Ctrl+D nhân bản, Delete xoá, Ctrl+Z hoàn tác, Esc bỏ chọn.
+      Đồ thật trong PLY chưa được tách để chỉnh sửa.</p>
+    <h3>Lưu kết quả</h3>
+    <p>Tải JSON để sửa tiếp. Lưu PLY gốc riêng để mở lại điểm quét.
+      Tệp và thay đổi chỉ tồn tại trong phiên này.</p>
+  </dialog>
+  <article id="print-page">
+    <div class="print-header"><b>Office3D</b><span id="print-id"></span></div>
+    <div class="print-frame"><img id="print-image" alt="Mặt bằng có kích thước"></div>
+    <section class="print-foot">
+      <div>Diện tích sàn <b id="print-area"></b></div>
+      <div>Chu vi <b id="print-perimeter"></b></div>
+      <div>Chiều cao <b id="print-height"></b></div>
+      <div>Tỉ lệ trên A4 <b id="print-scale"></b></div>
+    </section>
+    <p id="print-note"></p>
+  </article>
+  <script type="module" src="./planner.js"></script>
+</body>
+</html>

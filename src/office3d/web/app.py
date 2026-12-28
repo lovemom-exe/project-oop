@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import shutil
+import threading
+import zipfile
 from collections.abc import Iterable
 from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from office3d.export import JsonExporter, load_scene
 from office3d.layout import PlaneFitLayoutEstimator
 from office3d.pipeline import Pipeline, SceneDir
 from office3d.synth import make_synthetic_room
+from office3d.web import kaggle_batch
+from office3d.web.plans import UP_DIRECTIONS, export_cloud, notebook_layout, prepare_scene
 from office3d.web.store import JobStore
 from office3d.web.uploads import (
     base_name,
@@ -26,7 +30,14 @@ from office3d.web.uploads import parse_multipart as _parse_multipart
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 JOBS_ROUTE = "/api/jobs"
-ARTIFACT_NAMES = ("layout.json", "floorplan.svg", "floorplan.png", "scene.glb")
+ARTIFACT_NAMES = (
+    "layout.json",
+    "floorplan.svg",
+    "floorplan.png",
+    "scene.glb",
+    "scan.glb",
+    "section.svg",
+)
 STAGES = (
     ("survey", "Khảo sát đầu vào"),
     ("reconstruct", "Tái tạo camera & điểm 3D"),
@@ -37,8 +48,8 @@ STAGES = (
 # Trạng thái job -> bước nào đổi trạng thái; bước không nêu là "pending", khảo sát luôn "done".
 STAGE_STATES = {
     "requires_gpu": {"reconstruct": "requires_gpu"},
-    "processing": {"layout": "active"},
-    "failed": {"reconstruct": "failed"},
+    "processing": {"reconstruct": "done", "layout": "active"},
+    "failed": {"layout": "failed"},
     "completed": dict.fromkeys(("reconstruct", "layout", "review", "export"), "done"),
 }
 
@@ -55,6 +66,7 @@ class WebApplication:
         data_dir: str | Path,
         static_dir: str | Path | None = None,
         max_upload_bytes: int = MAX_UPLOAD_BYTES,
+        kaggle: bool = False,
     ) -> None:
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -62,6 +74,8 @@ class WebApplication:
         default_static = Path(__file__).resolve().parents[3] / "editor" / "dist"
         self.static_dir = Path(static_dir or default_static).resolve()
         self.max_upload_bytes = max_upload_bytes
+        self.kaggle = kaggle
+        self._batch_lock = threading.Lock()
 
     def health(self) -> dict:
         return {"ok": True, "service": "office3d-web", "gpu_local": False}
@@ -84,15 +98,30 @@ class WebApplication:
             self._fail(job_id, f"Không tạo được cảnh mẫu: {exc}")
             raise
 
-    def create_upload(self, files: Iterable[tuple[str, bytes]]) -> dict:
+    def create_upload(self, files: Iterable[tuple[str, bytes]], up: str = "z") -> dict:
         files = list(files)
         safe_names = self._checked_names(files)
         first_name = safe_names[0]
         gpu_input = any(needs_gpu(name) for name in safe_names)
         kind = "gpu_input" if gpu_input else extension(first_name)[1:]
         job_id = self.store.create(kind, first_name)["id"]
-        source = self._store_files(job_id, files, safe_names)[0]
+        stored = self._store_files(job_id, files, safe_names)
+        source = stored[0]
+        if extension(first_name) == ".zip":
+            try:
+                layout = notebook_layout(source)
+            except (ValueError, RuntimeError) as exc:
+                self._fail(job_id, str(exc))
+                return self.get_job(job_id)
+            if layout is not None:
+                self.store.update(job_id, input_kind="notebook")
+                self._process_layout(job_id, layout)
+                return self.get_job(job_id)
         if gpu_input:
+            if file_kind(first_name) == "image":
+                with zipfile.ZipFile(source.parent / "images.zip", "w") as archive:
+                    for image in stored:
+                        archive.write(image, image.name)
             self.store.update(
                 job_id,
                 status="requires_gpu",
@@ -103,10 +132,68 @@ class WebApplication:
                 artifacts=[],
             )
         elif file_kind(first_name) == "layout":
-            self._process_layout(job_id, source)
+            self._process_layout(job_id, source.read_bytes())
         else:
-            self._process_ply(job_id, source)
+            self._process_ply(job_id, source, up)
         return self.get_job(job_id)
+
+    def create_batch(self, files: list[tuple[str, bytes]], up: str, engine: str) -> dict:
+        """Một lượt xử lý, mỗi phòng có job và đầu ra độc lập."""
+        if engine not in {"local", "kaggle"} or up not in UP_DIRECTIONS:
+            raise ValueError("Chọn nơi xử lý và trục đứng hợp lệ.")
+        if engine == "kaggle":
+            if not self.kaggle:
+                raise ValueError("Máy chủ chưa bật --kaggle.")
+            if not shutil.which("kaggle") or not kaggle_batch.WHEEL.is_file():
+                raise ValueError("Thiếu Kaggle CLI hoặc wheel Office3D trong outputs/kaggle.")
+        if not 1 <= len(files) <= 3 or sum(len(data) for _, data in files) > self.max_upload_bytes:
+            raise ValueError("Chọn từ 1 đến 3 tệp PLY trong giới hạn dung lượng.")
+        for name, data in files:
+            self._checked_names([(name, data)])
+            if extension(name) != ".ply" or not data.startswith((b"ply\n", b"ply\r\n")):
+                raise ValueError("Chỉ nhận tệp PLY có tiêu đề hợp lệ.")
+        if not self._batch_lock.acquire(blocking=False):
+            raise ValueError("Máy chủ đang xử lý một lượt PLY khác. Vui lòng đợi.")
+        rooms = {}
+        try:
+            for name, content in files:
+                safe = safe_filename(name)
+                job_id = self.store.create(f"ply_{engine}", safe)["id"]
+                (rooms[job_id],) = self._store_files(job_id, [(name, content)], [safe])
+            threading.Thread(target=self._run_batch, args=(rooms, up, engine), daemon=True).start()
+        except Exception:
+            self._batch_lock.release()
+            raise
+        return {"ids": list(rooms)}
+
+    def _run_batch(self, rooms: dict[str, Path], up: str, engine: str) -> None:
+        def stage(message: str) -> None:
+            for job_id in rooms:
+                self.store.update(job_id, status="processing", message=message)
+
+        try:
+            if engine == "local":
+                for job_id, source in rooms.items():
+                    self._process_ply(job_id, source, up)
+                return
+            stage("Đang chuẩn bị dữ liệu cho Kaggle…")
+            results = kaggle_batch.run_batch(list(rooms.values()), up, ARTIFACT_NAMES, stage)
+            for job_id, success in zip(rooms, results, strict=True):
+                if success:
+                    self._complete(job_id, "Đã nhận bản vẽ 2D và 3D từ Kaggle.")
+                else:
+                    self._fail(job_id, "Kaggle không trả đủ kết quả hợp lệ cho tệp PLY này.")
+        except Exception as error:
+            message = (
+                str(error)
+                if isinstance(error, kaggle_batch.KaggleError)
+                else ("Không nhận được gói kết quả hợp lệ từ Kaggle. Kiểm tra phiên chạy.")
+            )
+            for job_id in rooms:
+                if self.store.get(job_id)["status"] in {"queued", "processing"}:
+                    self._fail(job_id, message)
+        finally:
+            self._batch_lock.release()
 
     def _checked_names(self, files: list[tuple[str, bytes]]) -> list[str]:
         if not files:
@@ -117,6 +204,8 @@ class WebApplication:
         unsupported = [name for name in names if not is_supported(name)]
         if unsupported:
             raise ValueError(f"định dạng chưa hỗ trợ: {', '.join(unsupported)}")
+        if len(names) > 1 and any(file_kind(name) != "image" for name in names):
+            raise ValueError("chọn một video, ZIP, PLY, JSON hoặc một nhóm ảnh cùng phòng")
         return names
 
     def _store_files(
@@ -124,10 +213,14 @@ class WebApplication:
     ) -> list[Path]:
         job_dir = self.store.job_dir(job_id)
         stored: list[Path] = []
-        for index, ((original, content), name) in enumerate(zip(files, safe_names, strict=True)):
+        used = {*ARTIFACT_NAMES, "points_metric.ply", "to_room.json"}
+        for (original, content), name in zip(files, safe_names, strict=True):
             target = job_dir / name
-            if target in stored:
-                target = job_dir / f"{target.stem}_{index}{target.suffix}"
+            index = 1
+            while target.name in used:
+                target = job_dir / f"{Path(name).stem}_{index}{Path(name).suffix}"
+                index += 1
+            used.add(target.name)
             target.write_bytes(content)
             stored.append(target)
             self.store.add_file(
@@ -137,25 +230,20 @@ class WebApplication:
 
     # --- Xử lý ----------------------------------------------------------------------------
 
-    def _process_layout(self, job_id: str, source: Path) -> None:
+    def _process_layout(self, job_id: str, content: bytes) -> None:
         try:
-            JsonExporter().export(load_scene(source), SceneDir(source.parent).layout)
-            self.store.update(
-                job_id,
-                status="completed",
-                message="layout.json hợp lệ và đã mở được trong editor.",
-                artifacts=["layout.json"],
-            )
+            scene = prepare_scene(content)
+            sd = SceneDir(self.store.job_dir(job_id))
+            Pipeline(PlaneFitLayoutEstimator()).export(scene, sd)
+            self._complete(job_id, "Đã dựng mặt bằng từ layout.json.")
         except Exception as exc:
             self._fail(job_id, f"layout.json không hợp lệ: {exc}")
 
-    def _process_ply(self, job_id: str, source: Path) -> None:
+    def _process_ply(self, job_id: str, source: Path, up: str) -> None:
         self.store.update(job_id, status="processing", message="Đang dựng mặt bằng từ PLY mét.")
         try:
-            sd = SceneDir(source.parent)
-            source.replace(sd.points_metric)
-            scene = Pipeline(PlaneFitLayoutEstimator()).run_from_metric_cloud(sd)
-            self._complete(job_id, f"Đã dựng mặt bằng {scene.room.area:.2f} m2 từ PLY mét.")
+            scene = export_cloud(source, up)
+            self._complete(job_id, f"Đã dựng mặt bằng {scene.room.area:.2f} m² từ PLY mét.")
         except Exception as exc:
             self._fail(job_id, f"Không xử lý được PLY: {exc}")
 
@@ -183,6 +271,10 @@ class WebApplication:
             "created_at": job["created_at"],
             "updated_at": job["updated_at"],
         }
+        if job["status"] == "requires_gpu":
+            first = result["files"][0]
+            filename = "images.zip" if first["kind"] == "image" else first["stored_name"]
+            result["input_url"] = f"{JOBS_ROUTE}/{job_id}/files/{filename}"
         if "layout.json" in job["artifacts"]:
             result["layout_url"] = f"{JOBS_ROUTE}/{job_id}/layout"
         result["artifact_urls"] = {
@@ -208,6 +300,8 @@ class WebApplication:
         safe_name = safe_filename(raw_name)
         target = (job_dir / safe_name).resolve()
         allowed = {*job["artifacts"], *(row["stored_name"] for row in self.store.files(job_id))}
+        if job["status"] == "requires_gpu":
+            allowed.add("images.zip")
         if target.parent != job_dir or safe_name not in allowed or not target.is_file():
             raise FileNotFoundError(safe_name)
         return target.read_bytes(), content_type_of(target)
@@ -245,12 +339,26 @@ class WebApplication:
         self, method: str, path: str, body: bytes = b"", content_type: str = ""
     ) -> tuple[int, object]:
         route = urlsplit(path).path.rstrip("/") or "/"
+        if method == "GET" and route == "/api/processors":
+            return HTTPStatus.OK, {"kaggle": self.kaggle}
+        if method == "POST" and route == "/api/ply-batches":
+            params = parse_qs(urlsplit(path).query)
+            try:
+                batch = self.create_batch(
+                    _parse_multipart(body, content_type),
+                    params.get("up", ["z"])[0],
+                    params.get("engine", ["local"])[0],
+                )
+                return HTTPStatus.ACCEPTED, batch
+            except ValueError as exc:
+                return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         if method == "GET" and route == "/api/health":
             return HTTPStatus.OK, self.health()
         if method == "GET" and route.startswith(f"{JOBS_ROUTE}/"):
             return self._get_job_route(route[len(JOBS_ROUTE) + 1 :])
         if method == "POST" and route == JOBS_ROUTE:
-            return self._post_job_route(body, content_type)
+            up = parse_qs(urlsplit(path).query).get("up", ["z"])[0]
+            return self._post_job_route(body, content_type, up)
         return HTTPStatus.NOT_FOUND, {"error": "đường dẫn không tồn tại"}
 
     def _get_job_route(self, rest: str) -> tuple[int, object]:
@@ -265,14 +373,14 @@ class WebApplication:
             pass
         return HTTPStatus.NOT_FOUND, {"error": "job hoặc artefact không tồn tại"}
 
-    def _post_job_route(self, body: bytes, content_type: str) -> tuple[int, object]:
+    def _post_job_route(self, body: bytes, content_type: str, up: str) -> tuple[int, object]:
         try:
             if content_type.startswith("application/json"):
                 if json.loads(body or b"{}").get("demo") is not True:
                     return HTTPStatus.BAD_REQUEST, {"error": "JSON chỉ hỗ trợ {demo: true}"}
                 return HTTPStatus.CREATED, self.create_demo()
             files = _parse_multipart(body, content_type)
-            return HTTPStatus.CREATED, self.create_upload(files)
+            return HTTPStatus.CREATED, self.create_upload(files, up)
         except ValueError as exc:  # gồm cả json.JSONDecodeError
             return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         except Exception as exc:

@@ -4,13 +4,14 @@ const KINDS = {
   VIDEO: ['mp4', 'mov', 'm4v', 'avi', 'mkv'],
   'ẢNH': ['jpg', 'jpeg', 'png', 'webp'],
   ZIP: ['zip'],
+  JSON: ['json'],
   PLY: ['ply'],
 };
 
 export function fileKind(name) {
   const extension = name.split('.').pop().toLowerCase();
   const match = Object.entries(KINDS).find(([, extensions]) => extensions.includes(extension));
-  return match ? match[0] : 'JSON';
+  return match ? match[0] : 'KHÁC';
 }
 
 export function readableSize(bytes) {
@@ -40,7 +41,7 @@ export class FileQueue {
     this.#files.clear();
   }
 
-  // layout.json đứng một mình thì mở ngay trong trình duyệt, không cần backend.
+  // Nhận diện một layout độc lập.
   get singleLayout() {
     const [first] = this.files;
     return this.size === 1 && first.name.toLowerCase().endsWith('.json') ? first : null;
