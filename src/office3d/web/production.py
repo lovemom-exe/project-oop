@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 from collections import deque
@@ -31,6 +32,7 @@ class PrivateApp(WebApplication):
         self._attempts: deque[float] = deque()
         self._quota: deque[float] = deque()
         self._lock = threading.Lock()
+        self._uploads = {}
         self.samples = root / "samples"
         super().__init__(root / "state", kaggle=kaggle)
 
@@ -60,6 +62,41 @@ class PrivateApp(WebApplication):
             if logout or not valid:
                 self._sessions.pop(token, None)
             return valid
+
+    def receive_chunk(self, owner, path, kind, span, data):
+        """Ghép theo thứ tự trong tệp tạm riêng cho từng phiên."""
+        match = re.fullmatch(r"([a-f0-9-]{36}) (\d{1,10})/(\d{1,10})", span)
+        if not match or not data or not kind.startswith("multipart/form-data;"):
+            raise ValueError("Phần tải lên không hợp lệ.")
+        uid, offset, total = match.groups()
+        offset, total = int(offset), int(total)
+        if total > self.max_upload_bytes or offset + len(data) > total:
+            raise ValueError("Dung lượng tải lên không hợp lệ.")
+        now = time.monotonic()
+        identity = (uid, path, kind, total)
+        with self._lock:
+            for key, (_, _, expires) in list(self._uploads.items()):
+                if expires <= now or (key == owner and not offset):
+                    self._uploads.pop(key)[1].close()
+            if not offset:
+                if len(self._uploads) >= 2:
+                    raise ValueError("Đang có hai phiên tải tệp. Hãy thử lại sau.")
+                if shutil.disk_usage(self.data_dir).free < 3 * total + 384 * MIB:
+                    raise ValueError("Thiếu dung lượng trống cho toàn bộ tệp.")
+                stream = tempfile.TemporaryFile(dir=self.data_dir)
+            else:
+                previous = self._uploads.get(owner)
+                if not previous or previous[0] != identity or previous[1].tell() != offset:
+                    raise ValueError("Phiên tải tệp bị gián đoạn. Hãy chọn lại tệp.")
+                stream = previous[1]
+            stream.write(data)
+            if stream.tell() < total:
+                self._uploads[owner] = (identity, stream, now + 300)
+                return None
+            self._uploads.pop(owner, None)
+        with stream:
+            stream.seek(0)
+            return stream.read()
 
     def create_batch(self, files, up, engine):
         if engine != "kaggle":
@@ -172,6 +209,22 @@ class PrivateHandler(_RequestHandler):
             self._send_json(*self.app.login(body))
         else:
             kind = self.headers.get("Content-Type", "")
+            if upload and "X-Upload-Part" in self.headers:
+                kind = self.headers.get("X-Upload-Type", "")
+                try:
+                    body = self.app.receive_chunk(
+                        self.headers["Authorization"],
+                        self.path,
+                        kind,
+                        self.headers["X-Upload-Part"],
+                        body,
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                if body is None:
+                    self._send_json(200, {"partial": True})
+                    return
             self._send_json(*self.app.request_json("POST", self.path, body, kind))
 
 

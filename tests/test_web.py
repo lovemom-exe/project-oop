@@ -2293,3 +2293,25 @@ def test_private_production_limits(tmp_path, monkeypatch):
     assert app.create_batch([], "z", "local") == {"ids": []}
     now += 3600
     assert app.create_batch([], "z", "kaggle") == {"ids": []}
+
+
+def test_private_multipart_chunks(tmp_path):
+    from office3d.web.production import PrivateApp
+
+    app = PrivateApp(tmp_path, "x" * 43)
+    kind = "multipart/form-data; boundary=Test"
+    uid = "a" * 36
+
+    def part(owner, offset, path="/api/ply-batches?engine=local"):
+        return app.receive_chunk(owner, path, kind, f"{uid} {offset}/6", b"abc")
+
+    assert part("first", 0) is None
+    with pytest.raises(ValueError):
+        part("second", 3)
+    with pytest.raises(ValueError):
+        part("first", 3, "/api/ply-batches?engine=kaggle")
+    with pytest.raises(ValueError):
+        part("first", 2)
+    assert part("first", 3) == b"abcabc"
+    with pytest.raises(ValueError):
+        part("first", 3)

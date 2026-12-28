@@ -11,6 +11,25 @@ export async function apiFetch(path, options = {}) {
   if (typeof path !== 'string' || !path.startsWith('/api/')) {
     throw new Error('Đường dẫn API không hợp lệ.');
   }
+  // Chia nhỏ yêu cầu multipart để chuyển cả bản quét lớn qua proxy.
+  if (options.body instanceof FormData) {
+    const chunkSize = 3 * 1024 * 1024;
+    const multipart = new Response(options.body);
+    const payload = await multipart.blob();
+    if (payload.size > chunkSize) {
+      const id = crypto.randomUUID();
+      const headers = new Headers(options.headers);
+      headers.set('X-Upload-Type', multipart.headers.get('Content-Type'));
+      for (let offset = 0; offset < payload.size; offset += chunkSize) {
+        headers.set('X-Upload-Part', id + ' ' + offset + '/' + payload.size);
+        const part = 1 + offset / chunkSize;
+        el('stage').textContent = `Đang gửi phần ${part}/${Math.ceil(payload.size / chunkSize)}…`;
+        const body = payload.slice(offset, offset + chunkSize, 'application/octet-stream');
+        const response = await apiFetch(path, { ...options, headers, body });
+        if (!response.ok || offset + chunkSize >= payload.size) return response;
+      }
+    }
+  }
   const headers = new Headers(options.headers);
   headers.set('Authorization', 'Bearer ' + session.token);
   const res = await fetch(path, {
