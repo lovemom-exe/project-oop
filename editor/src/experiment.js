@@ -32,6 +32,8 @@ export const STATUS_LABELS = {
   cancelled: 'Đã hủy',
 };
 
+const TERMINAL_STATUSES = new Set(['completed', 'not_converged', 'failed', 'cancelled']);
+
 export const DEFAULT_CONFIG = {
   version: 1,
   preset: 'P01',
@@ -155,14 +157,30 @@ export function adaptExperimentView(payload) {
       statusLabel: STATUS_LABELS[rec.status] ?? rec.status,
     };
   }) : [];
+  const isValidPolygon = (poly) => Array.isArray(poly) && poly.length === 4 &&
+    poly.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
   const overlayLayers = records
-    .filter((rec) => Array.isArray(rec.bounds_m) && rec.bounds_m.length === 4 &&
-      rec.bounds_m.every(Number.isFinite))
-    .map((rec) => ({
-      pair: rec.pair,
-      color: rec.color,
-      bounds: rec.bounds_m,
-    }));
+    .filter((rec) => isValidPolygon(rec.overlay_polygon_xy) ||
+      (Array.isArray(rec.bounds_m) && rec.bounds_m.length === 4 &&
+        rec.bounds_m.every(Number.isFinite)))
+    .map((rec) => {
+      const hasBounds = Array.isArray(rec.bounds_m) && rec.bounds_m.length === 4 &&
+        rec.bounds_m.every(Number.isFinite);
+      const polygon = isValidPolygon(rec.overlay_polygon_xy)
+        ? rec.overlay_polygon_xy
+        : [
+          [rec.bounds_m[0], rec.bounds_m[2]],
+          [rec.bounds_m[1], rec.bounds_m[2]],
+          [rec.bounds_m[1], rec.bounds_m[3]],
+          [rec.bounds_m[0], rec.bounds_m[3]],
+        ];
+      return {
+        pair: rec.pair,
+        color: rec.color,
+        bounds: hasBounds ? rec.bounds_m : null,
+        polygon,
+      };
+    });
   const session = payload.session;
   const historyA = Array.isArray(session?.history_a) ? session.history_a : [];
   const historyB = Array.isArray(session?.history_b) ? session.history_b : [];
@@ -170,7 +188,13 @@ export function adaptExperimentView(payload) {
     const latest = historyB.at(-1);
     const key = `${payload.config?.a ?? 'A1'}${payload.config?.b ?? 'B1'}`;
     if (Array.isArray(latest.bounds_m) && latest.bounds_m.every(Number.isFinite)) {
-      overlayLayers.push({ pair: key, color: PAIR_COLORS[key] ?? '#334155', bounds: latest.bounds_m });
+      const [x0, x1, y0, y1] = latest.bounds_m;
+      overlayLayers.push({
+        pair: key,
+        color: PAIR_COLORS[key] ?? '#334155',
+        bounds: latest.bounds_m,
+        polygon: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+      });
     }
   }
   const status = payload.status ?? 'ready';
@@ -225,8 +249,17 @@ export function buildOverlaySvg(view) {
     }
   }
   for (const layer of view.overlayLayers ?? []) {
-    xs.push(layer.bounds[0], layer.bounds[1]);
-    ys.push(layer.bounds[2], layer.bounds[3]);
+    if (Array.isArray(layer.polygon)) {
+      for (const [x, y] of layer.polygon) {
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          xs.push(x);
+          ys.push(y);
+        }
+      }
+    } else if (Array.isArray(layer.bounds)) {
+      xs.push(layer.bounds[0], layer.bounds[1]);
+      ys.push(layer.bounds[2], layer.bounds[3]);
+    }
   }
   if (!xs.length || !ys.length) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
@@ -253,20 +286,26 @@ export function buildOverlaySvg(view) {
   ).join('');
 
   const rects = (view.overlayLayers ?? []).map((layer, index) => {
-    const [x0, x1, y0, y1] = layer.bounds;
-    const rx = tx(Math.min(x0, x1));
-    const ry = ty(Math.max(y0, y1));
-    const rw = (Math.abs(x1 - x0) * scale).toFixed(2);
-    const rh = (Math.abs(y1 - y0) * scale).toFixed(2);
     const dash = index % 2 === 1 ? ' stroke-dasharray="7 4"' : '';
-    return `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="none" stroke="${layer.color}" stroke-width="2.4"${dash}/>`;
+    const poly = Array.isArray(layer.polygon) && layer.polygon.length === 4
+      ? layer.polygon
+      : [
+        [layer.bounds[0], layer.bounds[2]],
+        [layer.bounds[1], layer.bounds[2]],
+        [layer.bounds[1], layer.bounds[3]],
+        [layer.bounds[0], layer.bounds[3]],
+      ];
+    const pts = poly.map(([x, y]) => `${tx(x)},${ty(y)}`).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="${layer.color}" stroke-width="2.4"${dash}/>`;
   }).join('');
 
   const legendX = W - legendW + 14;
   const legendItems = [
     { label: 'Điểm mẫu (đã căn)', color: '#94a3b8', dot: true },
     ...(view.overlayLayers ?? []).map((layer) => ({
-      label: `${layer.pair}: ${(layer.bounds[1] - layer.bounds[0]).toFixed(2)}×${(layer.bounds[3] - layer.bounds[2]).toFixed(2)} m`,
+      label: layer.bounds
+        ? `${layer.pair}: ${(Math.abs(layer.bounds[1] - layer.bounds[0])).toFixed(2)}×${(Math.abs(layer.bounds[3] - layer.bounds[2])).toFixed(2)} m`
+        : layer.pair,
       color: layer.color,
       dot: false,
     })),
@@ -380,7 +419,9 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   let capabilities = null;
   let config = { ...DEFAULT_CONFIG };
   let activeId = null;
+  let activeStatus = null;
   let runToken = 0;
+  let stepping = false;
   let abortController = null;
   let pollTimer = null;
   let cleanupAlign = null;
@@ -433,10 +474,17 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     abortController = null;
   }
 
+  function cancelIfActive(id, status) {
+    if (!id || TERMINAL_STATUSES.has(status)) return;
+    fetchImpl(`/api/experiments/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+      .catch(() => {});
+  }
+
   function render(view) {
     currentView = view;
+    if (activeId && view.id === activeId) activeStatus = view.status;
     q('exp-step-mode').textContent = view.stepModeLabel;
-    q('exp-step-next').disabled = !view.canStep;
+    q('exp-step-next').disabled = stepping || !view.canStep;
     q('exp-export-csv').disabled = !view.canExport;
     q('exp-export-png').disabled = !view.overlayLayers.length;
 
@@ -506,15 +554,19 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     });
   }
 
-  async function apiJson(url, options = {}, token = runToken) {
-    abortController?.abort();
-    const controller = new AbortController();
-    abortController = controller;
-    const response = await fetchImpl(url, { ...options, signal: controller.signal });
+  async function apiJson(url, options = {}, token = runToken, { returnWhenStale = false, abortable = true } = {}) {
+    let signal;
+    if (abortable) {
+      abortController?.abort();
+      const controller = new AbortController();
+      abortController = controller;
+      signal = controller.signal;
+    }
+    const response = await fetchImpl(url, signal ? { ...options, signal } : options);
     const data = await response.json().catch(() => {
       throw new Error('Phản hồi API thí nghiệm không hợp lệ.');
     });
-    if (token !== runToken) return null;
+    if (token !== runToken) return returnWhenStale ? data : null;
     if (!response.ok) throw new Error(data.error || `Lỗi API (${response.status})`);
     return data;
   }
@@ -549,7 +601,13 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   }
 
   async function start(mode) {
+    const prevId = activeId;
+    const prevStatus = activeStatus;
+    activeId = null;
+    activeStatus = null;
+    stepping = false;
     cancelInFlight();
+    cancelIfActive(prevId, prevStatus);
     const token = runToken;
     let nextCfg;
     try {
@@ -563,13 +621,25 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     setStatus(mode === 'compare' ? 'Đang chạy 4 cặp A1B1 đến A2B2…' : 'Đang khởi tạo phiên từng bước…');
     hub.emit({ subsystem: 'session', type: 'started', message: `Bắt đầu ${mode} trên ${config.preset}` });
     try {
-      const data = await apiJson('/api/experiments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, config }),
-      }, token);
-      if (!data || token !== runToken) return;
+      // Tách kiểm tra stale UI khỏi việc thu hồi tài nguyên server: không abort POST tạo phiên
+      // để luôn nhận được ID và gửi /cancel nếu người dùng đã Reset hoặc chạy phiên mới.
+      const data = await apiJson(
+        '/api/experiments',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, config }),
+        },
+        token,
+        { returnWhenStale: true, abortable: false },
+      );
+      if (token !== runToken) {
+        if (data?.id) cancelIfActive(data.id, data.status);
+        return;
+      }
+      if (!data) return;
       activeId = data.id;
+      activeStatus = data.status ?? null;
       const view = adaptExperimentView(data);
       render(view);
       setStatus(view.statusLabel);
@@ -584,10 +654,13 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   }
 
   async function stepNext() {
-    if (!activeId) return;
+    if (!activeId || stepping) return;
+    stepping = true;
+    const targetId = activeId;
     const token = runToken;
+    q('exp-step-next').disabled = true;
     try {
-      const data = await apiJson(`/api/experiments/${encodeURIComponent(activeId)}/step`, {
+      const data = await apiJson(`/api/experiments/${encodeURIComponent(targetId)}/step`, {
         method: 'POST',
       }, token);
       if (!data || token !== runToken) return;
@@ -598,21 +671,26 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     } catch (error) {
       if (error.name === 'AbortError' || token !== runToken) return;
       setStatus(error.message, true);
+    } finally {
+      if (token === runToken) {
+        stepping = false;
+        q('exp-step-next').disabled = !currentView.canStep;
+      }
     }
   }
 
   async function reset() {
     const idToCancel = activeId;
+    const statusToCancel = activeStatus;
     activeId = null;
+    activeStatus = null;
+    stepping = false;
     cancelInFlight();
     render(adaptExperimentView(null));
     eventLog.length = 0;
     q('exp-log')?.replaceChildren();
     setStatus('Đã đặt lại phiên thí nghiệm.');
-    if (idToCancel) {
-      fetchImpl(`/api/experiments/${encodeURIComponent(idToCancel)}/cancel`, { method: 'POST' })
-        .catch(() => {});
-    }
+    cancelIfActive(idToCancel, statusToCancel);
     hub.emit({ subsystem: 'session', type: 'cancelled', message: 'Đã đặt lại' });
   }
 
@@ -683,8 +761,10 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     cancelInFlight();
     if (activeId) {
       const id = activeId;
+      const status = activeStatus;
       activeId = null;
-      fetchImpl(`/api/experiments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }).catch(() => {});
+      activeStatus = null;
+      cancelIfActive(id, status);
     }
     cleanupAlign?.();
     cleanupAlign = null;

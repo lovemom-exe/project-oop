@@ -4,6 +4,7 @@ import {
   DEFAULT_CONFIG,
   adaptExperimentView,
   buildOverlaySvg,
+  createExperimentController,
   createObserverHub,
   parseConfigJson,
   recordsToCsv,
@@ -128,4 +129,350 @@ test('bộ lọc view bỏ qua dữ liệu lỗi không hữu hạn cho lớp ch
     ],
   });
   assert.equal(view.overlayLayers.length, 0);
+});
+
+test('buildOverlaySvg vẽ đúng polygon xoay khác góc từ overlay_polygon_xy', () => {
+  const view = adaptExperimentView({
+    status: 'completed',
+    preview_xy: [[2, -3], [7, 1]],
+    records: [
+      {
+        a: 'A1',
+        b: 'B1',
+        bounds_m: [2, 7, -3, 1],
+        overlay_polygon_xy: [[2, -3], [7, -3], [7, 1], [2, 1]],
+        status: 'completed',
+      },
+      {
+        a: 'A2',
+        b: 'B1',
+        bounds_m: [2, 7, -3, 1],
+        overlay_polygon_xy: [[2.08, -2.95], [7.08, -2.82], [6.97, 1.18], [1.97, 1.05]],
+        status: 'completed',
+      },
+    ],
+  });
+  const svg = buildOverlaySvg(view);
+  assert.equal(svg.match(/<polygon /g)?.length, 2);
+  assert.doesNotMatch(svg, /NaN|Infinity|undefined|·/);
+});
+
+test('controller khóa nút Step khi đang gửi và hủy phiên cũ khi start() phiên mới', async () => {
+  const elements = new Map();
+  const makeEl = (id, init = {}) => {
+    const node = {
+      id,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      disabled: false,
+      dataset: {},
+      children: [],
+      replaceChildren(...items) { this.children = items; },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      add() {},
+      ...init,
+    };
+    elements.set(id, node);
+    return node;
+  };
+  const defaults = {
+    'exp-preset': { value: 'P01' },
+    'exp-n': { value: '20000' },
+    'exp-seed': { value: '42' },
+    'exp-b': { value: 'B1' },
+    'exp-epsilon': { value: '0.001' },
+    'exp-max-iter': { value: '50' },
+  };
+  for (const id of [
+    'exp-status', 'exp-step-mode', 'exp-step-next', 'exp-export-csv', 'exp-export-png',
+    'exp-overlay', 'exp-results-body', 'exp-hist-a', 'exp-hist-b', 'exp-log',
+    'exp-preset', 'exp-n', 'exp-seed', 'exp-b', 'exp-epsilon', 'exp-max-iter',
+    'exp-align-root', 'exp-run-compare', 'exp-run-step', 'exp-reset',
+    'exp-save-config', 'exp-load-config', 'exp-config-file',
+  ]) {
+    makeEl(id, defaults[id] ?? {});
+  }
+  const panel = { querySelector: (sel) => elements.get(sel.replace(/^#/, '')) };
+  const prevDoc = globalThis.document;
+  const prevOption = globalThis.Option;
+  globalThis.document = {
+    createElement: (tag) => makeEl(`__${tag}_${Math.random()}`),
+  };
+  globalThis.Option = function Option(text, value) {
+    return { text, value };
+  };
+  try {
+    const calls = [];
+    let resolveStep;
+    let createCount = 0;
+    const fakeFetch = async (url, options = {}) => {
+      calls.push([options.method ?? 'GET', url]);
+      if (url === '/api/experiments/capabilities') {
+        return Response.json({ available: true });
+      }
+      if (options.method === 'POST' && url === '/api/experiments') {
+        createCount += 1;
+        const id = `exp-${createCount}`;
+        return Response.json({
+          id,
+          mode: 'step',
+          status: 'ready',
+          step_mode: 'live_iterator',
+          config: { ...DEFAULT_CONFIG },
+          records: [],
+          session: { history_a: [], history_b: [] },
+        });
+      }
+      if (url.endsWith('/step')) {
+        return new Promise((resolve) => {
+          resolveStep = () => resolve(Response.json({
+            id: 'exp-1',
+            mode: 'step',
+            status: 'running_a',
+            step_mode: 'live_iterator',
+            config: { ...DEFAULT_CONFIG },
+            records: [],
+            session: {
+              history_a: [{ k: 1, theta_rad: 0.1, cost: 0.2, done: false }],
+              history_b: [],
+            },
+          }));
+        });
+      }
+      if (url.endsWith('/cancel')) {
+        return Response.json({ status: 'cancelled' });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    };
+
+    const ctl = createExperimentController(panel, { fetchImpl: fakeFetch });
+    await ctl.init();
+    await elements.get('exp-run-step').onclick();
+    assert.equal(elements.get('exp-step-next').disabled, false);
+
+    // Gửi 2 lần Step gần như đồng thời: chỉ 1 request thực được gửi, nút bị disable ngay
+    const p1 = elements.get('exp-step-next').onclick();
+    assert.equal(elements.get('exp-step-next').disabled, true);
+    const p2 = elements.get('exp-step-next').onclick();
+    assert.equal(calls.filter(([, u]) => u.endsWith('/step')).length, 1);
+
+    // Start phiên mới khi phiên 1 đang chạy: phải gửi /cancel cho exp-1 và bỏ qua phản hồi cũ
+    await elements.get('exp-run-step').onclick();
+    assert.ok(calls.some(([m, u]) => m === 'POST' && u === '/api/experiments/exp-1/cancel'));
+    resolveStep();
+    await Promise.all([p1, p2]);
+    assert.equal(ctl.getState().activeId, 'exp-2');
+    assert.equal(ctl.getState().view.historyA.length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Option = prevOption;
+  }
+});
+
+test('late POST trả ID sau khi Reset hoặc start phiên mới đều phải gửi /cancel và không ghi đè UI', async () => {
+  const elements = new Map();
+  const makeEl = (id, init = {}) => {
+    const node = {
+      id,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      disabled: false,
+      dataset: {},
+      children: [],
+      replaceChildren(...items) { this.children = items; },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      add() {},
+      ...init,
+    };
+    elements.set(id, node);
+    return node;
+  };
+  const defaults = {
+    'exp-preset': { value: 'P01' },
+    'exp-n': { value: '20000' },
+    'exp-seed': { value: '42' },
+    'exp-b': { value: 'B1' },
+    'exp-epsilon': { value: '0.001' },
+    'exp-max-iter': { value: '50' },
+  };
+  for (const id of [
+    'exp-status', 'exp-step-mode', 'exp-step-next', 'exp-export-csv', 'exp-export-png',
+    'exp-overlay', 'exp-results-body', 'exp-hist-a', 'exp-hist-b', 'exp-log',
+    'exp-preset', 'exp-n', 'exp-seed', 'exp-b', 'exp-epsilon', 'exp-max-iter',
+    'exp-align-root', 'exp-run-compare', 'exp-run-step', 'exp-reset',
+    'exp-save-config', 'exp-load-config', 'exp-config-file',
+  ]) {
+    makeEl(id, defaults[id] ?? {});
+  }
+  const panel = { querySelector: (sel) => elements.get(sel.replace(/^#/, '')) };
+  const prevDoc = globalThis.document;
+  const prevOption = globalThis.Option;
+  globalThis.document = {
+    createElement: (tag) => makeEl(`__${tag}_${Math.random()}`),
+  };
+  globalThis.Option = function Option(text, value) {
+    return { text, value };
+  };
+
+  try {
+    const cancelledIds = [];
+    const postResolvers = [];
+    let nextId = 0;
+    const fakeFetch = async (url, options = {}) => {
+      if (url === '/api/experiments/capabilities') {
+        return Response.json({ available: true });
+      }
+      if (options.method === 'POST' && url === '/api/experiments') {
+        nextId += 1;
+        const id = `late-${nextId}`;
+        if (nextId <= 2) {
+          return new Promise((resolve) => {
+            postResolvers.push(() => resolve(Response.json({
+              id,
+              mode: 'step',
+              status: 'ready',
+              step_mode: 'live_iterator',
+              config: { ...DEFAULT_CONFIG },
+              records: [],
+              session: { history_a: [], history_b: [] },
+            })));
+          });
+        }
+        return Response.json({
+          id,
+          mode: 'step',
+          status: 'ready',
+          step_mode: 'live_iterator',
+          config: { ...DEFAULT_CONFIG },
+          records: [],
+          session: { history_a: [], history_b: [] },
+        });
+      }
+      if (options.method === 'POST' && url.endsWith('/cancel')) {
+        cancelledIds.push(url.split('/')[3]);
+        return Response.json({ status: 'cancelled' });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    };
+
+    const ctl = createExperimentController(panel, { fetchImpl: fakeFetch });
+    await ctl.init();
+
+    // Kịch bản A: người dùng bấm Reset trong khi POST late-1 chưa trả về
+    const pLate1 = elements.get('exp-run-step').onclick();
+    await elements.get('exp-reset').onclick();
+    postResolvers[0]();
+    await pLate1;
+    assert.ok(cancelledIds.includes('late-1'));
+    assert.equal(ctl.getState().activeId, null);
+
+    // Kịch bản B: người dùng chạy phiên mới (late-3) trong khi POST late-2 chưa trả về
+    const pLate2 = elements.get('exp-run-step').onclick();
+    await elements.get('exp-run-step').onclick();
+    assert.equal(ctl.getState().activeId, 'late-3');
+    postResolvers[1]();
+    await pLate2;
+    assert.ok(cancelledIds.includes('late-2'));
+    assert.equal(ctl.getState().activeId, 'late-3');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Option = prevOption;
+  }
+});
+
+test('controller không gửi /cancel không cần thiết cho phiên đã hoàn thành khi Reset hoặc start mới', async () => {
+  const elements = new Map();
+  const makeEl = (id, init = {}) => {
+    const node = {
+      id,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      disabled: false,
+      dataset: {},
+      children: [],
+      replaceChildren(...items) { this.children = items; },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      add() {},
+      ...init,
+    };
+    elements.set(id, node);
+    return node;
+  };
+  const defaults = {
+    'exp-preset': { value: 'P01' },
+    'exp-n': { value: '20000' },
+    'exp-seed': { value: '42' },
+    'exp-b': { value: 'B1' },
+    'exp-epsilon': { value: '0.001' },
+    'exp-max-iter': { value: '50' },
+  };
+  for (const id of [
+    'exp-status', 'exp-step-mode', 'exp-step-next', 'exp-export-csv', 'exp-export-png',
+    'exp-overlay', 'exp-results-body', 'exp-hist-a', 'exp-hist-b', 'exp-log',
+    'exp-preset', 'exp-n', 'exp-seed', 'exp-b', 'exp-epsilon', 'exp-max-iter',
+    'exp-align-root', 'exp-run-compare', 'exp-run-step', 'exp-reset',
+    'exp-save-config', 'exp-load-config', 'exp-config-file',
+  ]) {
+    makeEl(id, defaults[id] ?? {});
+  }
+  const panel = { querySelector: (sel) => elements.get(sel.replace(/^#/, '')) };
+  const prevDoc = globalThis.document;
+  const prevOption = globalThis.Option;
+  globalThis.document = {
+    createElement: (tag) => makeEl(`__${tag}_${Math.random()}`),
+  };
+  globalThis.Option = function Option(text, value) {
+    return { text, value };
+  };
+
+  try {
+    const cancelCalls = [];
+    let count = 0;
+    const fakeFetch = async (url, options = {}) => {
+      if (url === '/api/experiments/capabilities') {
+        return Response.json({ available: true });
+      }
+      if (options.method === 'POST' && url === '/api/experiments') {
+        count += 1;
+        return Response.json({
+          id: `done-${count}`,
+          mode: 'compare',
+          status: 'completed',
+          step_mode: 'live_iterator',
+          config: { ...DEFAULT_CONFIG },
+          records: [{ a: 'A1', b: 'B1', bounds_m: [0, 5, 0, 4], status: 'completed' }],
+        });
+      }
+      if (options.method === 'POST' && url.endsWith('/cancel')) {
+        cancelCalls.push(url);
+        return Response.json({ status: 'completed' });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    };
+
+    const ctl = createExperimentController(panel, { fetchImpl: fakeFetch });
+    await ctl.init();
+    await elements.get('exp-run-compare').onclick();
+    assert.equal(ctl.getState().view.status, 'completed');
+
+    // start phiên mới và Reset sau khi phiên đã completed -> không gửi /cancel thừa
+    await elements.get('exp-run-compare').onclick();
+    await elements.get('exp-reset').onclick();
+    assert.deepEqual(cancelCalls, []);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Option = prevOption;
+  }
 });

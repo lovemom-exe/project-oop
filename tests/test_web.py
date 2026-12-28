@@ -662,6 +662,659 @@ def test_experiment_manager_get_returns_independent_deep_snapshot():
     assert fresh["config"]["preset"] == "P01"
 
 
+def test_experiment_step_and_cancel_concurrent_no_generator_error():
+    # Arrange: regression test P0 — Step và Cancel đồng thời không gây "generator already executing"
+    import math
+    import threading
+
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    entered = threading.Event()
+    release = threading.Event()
+    step_errors: list[BaseException] = []
+    closed = {"flag": False}
+
+    class _BlockingAligner:
+        def __init__(self, method: str, *, seed: int, step_deg: float):
+            self.method = method
+
+        def steps(self, points):
+            try:
+                entered.set()
+                release.wait(timeout=5.0)
+                yield {"k": 1, "theta_rad": math.radians(27.0), "cost": 0.2, "done": False}
+                yield {"k": 2, "theta_rad": math.radians(27.0), "cost": 0.05, "done": True}
+            finally:
+                closed["flag"] = True
+
+    runner = ExperimentRunner(
+        aligner_factory=_BlockingAligner,
+        case_provider=_stub_case_provider(rotation_deg=27.0),
+    )
+    mgr = ExperimentManager(runner)
+    created = mgr.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P02",
+                "n": 3000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )
+    exp_id = created["id"]
+
+    def run_step(catch_cancel: bool = False):
+        try:
+            mgr.step(exp_id)
+        except RuntimeError:
+            if not catch_cancel:
+                raise
+        except BaseException as exc:
+            step_errors.append(exc)
+
+    # Act: Thread 1 đang đứng TRONG generator; gọi get() (không bị chặn bởi global lock),
+    # gọi cancel() và Thread 2 gọi step() đồng thời.
+    t1 = threading.Thread(target=run_step, args=(True,))
+    t1.start()
+    assert entered.wait(timeout=5.0)
+    # global lock không bị giữ trong khi next() đang chạy
+    snapshot = mgr.get(exp_id)
+    assert snapshot["status"] == "ready"
+    cancelled = mgr.cancel(exp_id)
+    t2 = threading.Thread(target=run_step, args=(True,))
+    t2.start()
+    release.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    # Assert
+    assert step_errors == []
+    assert cancelled["status"] == "cancelled"
+    final = mgr.get(exp_id)
+    assert final["status"] == "cancelled"
+    assert final["truth"] is None
+    assert final["records"] == []
+    assert closed["flag"] is True
+
+
+def test_experiment_two_concurrent_steps_serialize_without_generator_error():
+    # Arrange: hai lệnh step() đồng thời trên cùng session phải tuần tự hoá qua lock riêng
+    import math
+    import threading
+
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    entered = threading.Event()
+    release = threading.Event()
+    errors: list[BaseException] = []
+
+    class _TwoStepBlockingAligner:
+        def __init__(self, method: str, *, seed: int, step_deg: float):
+            pass
+
+        def steps(self, points):
+            entered.set()
+            release.wait(timeout=5.0)
+            yield {"k": 1, "theta_rad": math.radians(10.0), "cost": 0.4, "done": False}
+            yield {"k": 2, "theta_rad": math.radians(0.0), "cost": 0.01, "done": True}
+
+    runner = ExperimentRunner(
+        aligner_factory=_TwoStepBlockingAligner,
+        case_provider=_stub_case_provider(rotation_deg=0.0),
+    )
+    mgr = ExperimentManager(runner)
+    exp_id = mgr.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P01",
+                "n": 3000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )["id"]
+
+    def call_step():
+        try:
+            mgr.step(exp_id)
+        except BaseException as exc:
+            errors.append(exc)
+
+    # Act
+    t1 = threading.Thread(target=call_step)
+    t1.start()
+    assert entered.wait(timeout=5.0)
+    t2 = threading.Thread(target=call_step)
+    t2.start()
+    release.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    # Assert
+    assert errors == []
+    state = mgr.get(exp_id)
+    assert state["status"] == "running_b"
+    assert [s["k"] for s in state["session"]["history_a"]] == [1, 2]
+
+
+def test_experiment_compare_overlay_polygons_match_translated_rotated_frames():
+    # Arrange: regression test P1 — A1=27°, A2=28.5° trên phòng đã tịnh tiến (2, -3, 0) m
+    import math
+    import threading
+
+    import numpy as np
+
+    from office3d.core import rotation_z
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    done_event = threading.Event()
+    truth_deg = 27.0
+    offset = np.array([2.0, -3.0, 0.0])
+
+    def translated_rotated_case(preset: str, *, n: int, seed: int):
+        pts = _make_rect_room_5x4(width=5.0, depth=4.0, height=2.8, spacing=0.05, seed=seed)
+        pts = (pts + offset) @ rotation_z(math.radians(truth_deg)).T
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(len(pts), size=min(n, len(pts)), replace=False)
+        truth = {
+            "width_m": 5.0,
+            "depth_m": 4.0,
+            "height_m": 2.8,
+            "area_m2": 20.0,
+            "rotation_deg": truth_deg,
+        }
+        return pts[idx], truth
+
+    class _AngleAligner:
+        def __init__(self, method: str, *, seed: int, step_deg: float):
+            self.angle_deg = 27.0 if method == "A1" else 28.5
+
+        def steps(self, points):
+            yield {"k": 1, "theta_rad": math.radians(self.angle_deg), "cost": 0.05, "done": True}
+
+    class _DoneObserver:
+        def __init__(self):
+            self.count = 0
+
+        def on_event(self, event: dict):
+            if event.get("subsystem") == "session" and event.get("event") == "completed":
+                self.count += 1
+                if self.count == 4:
+                    done_event.set()
+
+    runner = ExperimentRunner(
+        aligner_factory=_AngleAligner,
+        case_provider=translated_rotated_case,
+        observers=[_DoneObserver()],
+    )
+    mgr = ExperimentManager(runner)
+    exp_id = mgr.create(
+        {
+            "mode": "compare",
+            "config": {
+                "version": 1,
+                "preset": "P03",
+                "n": 4000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )["id"]
+
+    # Act: chờ đồng bộ qua Event; lấy lại state sau khi worker ghi xong trạng thái cuối
+    assert done_event.wait(timeout=10.0)
+    state = mgr.get(exp_id)
+    while state["status"] == "running":
+        threading.Event().wait(0.01)
+        state = mgr.get(exp_id)
+
+    # Assert: frame chuẩn là theta của A1 (27°); polygon A2 lệch đúng +1.5° và không lệch tâm
+    assert state["status"] == "completed"
+    assert state["preview_frame_theta_rad"] == pytest.approx(math.radians(27.0), abs=1e-9)
+    by_pair = {f"{r['a']}{r['b']}": r for r in state["records"]}
+    assert by_pair["A1B1"]["angle_error_deg"] == pytest.approx(0.0, abs=1e-6)
+    assert by_pair["A2B1"]["angle_error_deg"] == pytest.approx(1.5, abs=1e-6)
+
+    p1 = np.asarray(by_pair["A1B1"]["overlay_polygon_xy"], dtype=np.float64)
+    p2 = np.asarray(by_pair["A2B1"]["overlay_polygon_xy"], dtype=np.float64)
+    assert p1.shape == (4, 2) and p2.shape == (4, 2)
+    # Cạnh dưới A1 song song trục X (0°); cạnh dưới A2 nghiêng +1.5° trong hệ hiển thị A1
+    v1 = p1[1] - p1[0]
+    v2 = p2[1] - p2[0]
+    ang1 = math.degrees(math.atan2(v1[1], v1[0]))
+    ang2 = math.degrees(math.atan2(v2[1], v2[0]))
+    assert ang1 == pytest.approx(0.0, abs=1e-4)
+    assert ang2 == pytest.approx(1.5, abs=1e-4)
+    # Tâm polygon khớp vị trí phòng sau khi đã tịnh tiến (4.5, -1.0)
+    np.testing.assert_allclose(p1.mean(axis=0), [4.5, -1.0], atol=0.05)
+    np.testing.assert_allclose(p2.mean(axis=0), p1.mean(axis=0), atol=0.08)
+    # Kiểm chứng metrics gốc KHÔNG bị sửa bởi phép chiếu polygon hiển thị
+    assert by_pair["A1B1"]["bounds_m"][0] == pytest.approx(2.0, abs=0.02)
+    assert by_pair["A1B1"]["bounds_m"][2] == pytest.approx(-3.0, abs=0.02)
+
+
+def test_experiment_step_snapshot_revision_prevents_stale_overwrite():
+    # Arrange: tái hiện đúng race publication khi Observer bước 1 bị giữ lại,
+    # bước 2 chạy xong trước và công bố running_b, sau đó bước 1 mới thoát Observer.
+    import math
+    import threading
+
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    obs1_entered = threading.Event()
+    obs1_release = threading.Event()
+    step1_errors: list[BaseException] = []
+
+    class _DelayedFirstStepObserver:
+        def on_event(self, event: dict) -> None:
+            if (
+                event.get("subsystem") == "A"
+                and event.get("event") == "step"
+                and event["step"]["k"] == 1
+            ):
+                obs1_entered.set()
+                obs1_release.wait(timeout=5.0)
+
+    class _TwoStepAligner:
+        def __init__(self, method: str, *, seed: int, step_deg: float):
+            pass
+
+        def steps(self, points):
+            yield {"k": 1, "theta_rad": math.radians(10.0), "cost": 0.4, "done": False}
+            yield {"k": 2, "theta_rad": math.radians(0.0), "cost": 0.01, "done": True}
+
+    runner = ExperimentRunner(
+        aligner_factory=_TwoStepAligner,
+        case_provider=_stub_case_provider(rotation_deg=0.0),
+        observers=[_DelayedFirstStepObserver()],
+    )
+    mgr = ExperimentManager(runner)
+    exp_id = mgr.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P01",
+                "n": 3000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )["id"]
+
+    def call_step1():
+        try:
+            mgr.step(exp_id)
+        except BaseException as exc:
+            step1_errors.append(exc)
+
+    # Act
+    t1 = threading.Thread(target=call_step1)
+    t1.start()
+    # Đợi chắc chắn step 1 đã nhả _op_lock và đang đứng trong Observer.
+    assert obs1_entered.wait(timeout=5.0)
+    # Step 2 phải chạy xong trước và công bố running_b (Observer không chặn k=2).
+    after_step2 = mgr.step(exp_id)
+    assert after_step2["status"] == "running_b"
+    assert len(after_step2["session"]["history_a"]) == 2
+    # Giờ thả step 1 ra — snapshot cũ (running_a) không được ghi đè running_b.
+    obs1_release.set()
+    t1.join(timeout=5.0)
+
+    # Assert
+    assert step1_errors == []
+    final = mgr.get(exp_id)
+    assert final["status"] == "running_b"
+    assert len(final["session"]["history_a"]) == 2
+    assert [s["k"] for s in final["session"]["history_a"]] == [1, 2]
+
+
+def test_experiment_cancel_after_completed_step_is_idempotent_and_preserves_csv():
+    # Arrange: phiên step chạy đến completed, sau đó cancel nhiều lần không được xóa kết quả
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    runner = ExperimentRunner(
+        aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+            method, seed=seed, step_deg=step_deg, truth_deg=27.0
+        ),
+        case_provider=_stub_case_provider(rotation_deg=27.0),
+    )
+    mgr = ExperimentManager(runner)
+    exp_id = mgr.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P02",
+                "n": 3000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )["id"]
+    for _ in range(3):
+        mgr.step(exp_id)
+    before = mgr.get(exp_id)
+    csv_before = mgr.csv(exp_id)
+    assert before["status"] == "completed" and len(before["records"]) == 1
+
+    # Act: gọi cancel hai lần liên tiếp
+    after_1 = mgr.cancel(exp_id)
+    after_2 = mgr.cancel(exp_id)
+    csv_after = mgr.csv(exp_id)
+
+    # Assert
+    assert after_1 == before
+    assert after_2 == before
+    assert after_1["status"] == "completed"
+    assert after_1["session"]["state"] == "completed"
+    assert len(after_1["records"]) == 1
+    assert after_1["truth"] == before["truth"]
+    assert csv_after == csv_before
+
+
+def test_experiment_cancel_after_not_converged_and_failed_preserves_state():
+    # Arrange 1: B2 không hội tụ khi max_iter=1 trên dữ liệu có ngoại lai
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    runner_nc = ExperimentRunner(
+        aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+            method, seed=seed, step_deg=step_deg, truth_deg=0.0
+        ),
+        case_provider=_stub_case_provider(),
+    )
+    mgr_nc = ExperimentManager(runner_nc)
+    exp_nc = mgr_nc.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P05",
+                "n": 3000,
+                "seed": 7,
+                "a": "A1",
+                "b": "B2",
+                "step_deg": 1.0,
+                "epsilon_m": 1e-9,
+                "max_iter": 1,
+            },
+        }
+    )["id"]
+    for _ in range(3):
+        mgr_nc.step(exp_nc)
+    before_nc = mgr_nc.get(exp_nc)
+    csv_nc_before = mgr_nc.csv(exp_nc)
+    assert before_nc["status"] == "not_converged" and len(before_nc["records"]) == 1
+
+    # Arrange 2: phiên failed khi iterator ném ValueError
+    class _FailingAligner:
+        def __init__(self, method: str, *, seed: int, step_deg: float):
+            pass
+
+        def steps(self, points):
+            raise ValueError("Lỗi giả lập trong aligner.")
+            yield  # pragma: no cover
+
+    mgr_fail = ExperimentManager(
+        ExperimentRunner(
+            aligner_factory=_FailingAligner,
+            case_provider=_stub_case_provider(),
+        )
+    )
+    exp_fail = mgr_fail.create(
+        {
+            "mode": "step",
+            "config": {
+                "version": 1,
+                "preset": "P01",
+                "n": 3000,
+                "seed": 42,
+                "a": "A1",
+                "b": "B1",
+                "step_deg": 1.0,
+                "epsilon_m": 0.001,
+                "max_iter": 50,
+            },
+        }
+    )["id"]
+    mgr_fail.step(exp_fail)
+    before_fail = mgr_fail.get(exp_fail)
+    assert before_fail["status"] == "failed" and "Lỗi giả lập" in (before_fail["error"] or "")
+
+    # Act
+    after_nc = mgr_nc.cancel(exp_nc)
+    after_fail_1 = mgr_fail.cancel(exp_fail)
+    after_fail_2 = mgr_fail.cancel(exp_fail)
+
+    # Assert
+    assert after_nc == before_nc
+    assert mgr_nc.csv(exp_nc) == csv_nc_before
+    assert after_fail_1 == before_fail
+    assert after_fail_2 == before_fail
+    assert after_fail_1["error"] == before_fail["error"]
+
+
+def test_experiment_cancel_after_compare_and_run_completed_preserves_records_and_csv():
+    # Arrange
+    import threading
+
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+
+    compare_done = threading.Event()
+    run_done = threading.Event()
+
+    class _CountObserver:
+        def __init__(self, target: int, ev: threading.Event):
+            self.target = target
+            self.ev = ev
+            self.n = 0
+
+        def on_event(self, event: dict) -> None:
+            if event.get("subsystem") == "session" and event.get("event") == "completed":
+                self.n += 1
+                if self.n >= self.target:
+                    self.ev.set()
+
+    cfg = {
+        "version": 1,
+        "preset": "P02",
+        "n": 3000,
+        "seed": 42,
+        "a": "A1",
+        "b": "B1",
+        "step_deg": 1.0,
+        "epsilon_m": 0.001,
+        "max_iter": 50,
+    }
+    mgr_cmp = ExperimentManager(
+        ExperimentRunner(
+            aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+                method, seed=seed, step_deg=step_deg, truth_deg=27.0
+            ),
+            case_provider=_stub_case_provider(rotation_deg=27.0),
+            observers=[_CountObserver(4, compare_done)],
+        )
+    )
+    mgr_run = ExperimentManager(
+        ExperimentRunner(
+            aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+                method, seed=seed, step_deg=step_deg, truth_deg=27.0
+            ),
+            case_provider=_stub_case_provider(rotation_deg=27.0),
+            observers=[_CountObserver(1, run_done)],
+        )
+    )
+
+    exp_cmp = mgr_cmp.create({"mode": "compare", "config": cfg})["id"]
+    exp_run = mgr_run.create({"mode": "run", "config": cfg})["id"]
+    assert compare_done.wait(timeout=10.0)
+    assert run_done.wait(timeout=10.0)
+    while mgr_cmp.get(exp_cmp)["status"] == "running":
+        threading.Event().wait(0.01)
+    while mgr_run.get(exp_run)["status"] == "running":
+        threading.Event().wait(0.01)
+
+    cmp_before = mgr_cmp.get(exp_cmp)
+    cmp_csv_before = mgr_cmp.csv(exp_cmp)
+    run_before = mgr_run.get(exp_run)
+    run_csv_before = mgr_run.csv(exp_run)
+    assert cmp_before["status"] == "completed" and len(cmp_before["records"]) == 4
+    assert run_before["status"] == "completed" and len(run_before["records"]) == 1
+
+    # Act: cancel nhiều lần sau khi đã hoàn tất
+    cmp_after_1 = mgr_cmp.cancel(exp_cmp)
+    cmp_after_2 = mgr_cmp.cancel(exp_cmp)
+    run_after_1 = mgr_run.cancel(exp_run)
+    run_after_2 = mgr_run.cancel(exp_run)
+
+    # Assert
+    assert cmp_after_1 == cmp_before and cmp_after_2 == cmp_before
+    assert mgr_cmp.csv(exp_cmp) == cmp_csv_before
+    assert run_after_1 == run_before and run_after_2 == run_before
+    assert mgr_run.csv(exp_run) == run_csv_before
+
+
+def test_experiment_cancel_concurrent_with_finalize_is_consistent():
+    # Arrange: hai tình huống đồng thời bằng threading.Event (không sleep):
+    # (A) cancel đến khi metric.compute() đang chạy -> cả entry lẫn session đều cancelled.
+    # (B) cancel đến ngay sau _finalize() (khi Observer completed đang chạy) -> giữ completed.
+    import threading
+
+    from office3d.web.experiment import (
+        ErrorMetric,
+        ExperimentManager,
+        ExperimentRunner,
+        default_metrics,
+    )
+
+    # --- Tình huống A: cancel trong lúc metric.compute() của _finalize() đang chạy ---
+    metric_entered = threading.Event()
+    metric_release = threading.Event()
+
+    class _BlockingMetric(ErrorMetric):
+        name = "blocking_probe"
+
+        def compute(self, result: dict, truth: dict) -> dict:
+            metric_entered.set()
+            metric_release.wait(timeout=5.0)
+            return {"probe": 1.0}
+
+    mgr_a = ExperimentManager(
+        ExperimentRunner(
+            aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+                method, seed=seed, step_deg=step_deg, truth_deg=0.0
+            ),
+            case_provider=_stub_case_provider(),
+            metrics=[*default_metrics(), _BlockingMetric()],
+        )
+    )
+    cfg = {
+        "version": 1,
+        "preset": "P01",
+        "n": 3000,
+        "seed": 42,
+        "a": "A1",
+        "b": "B1",
+        "step_deg": 1.0,
+        "epsilon_m": 0.001,
+        "max_iter": 50,
+    }
+    exp_a = mgr_a.create({"mode": "step", "config": cfg})["id"]
+    mgr_a.step(exp_a)
+    mgr_a.step(exp_a)
+    err_a: list[BaseException] = []
+
+    def final_step_a():
+        try:
+            mgr_a.step(exp_a)
+        except BaseException as exc:
+            err_a.append(exc)
+
+    ta = threading.Thread(target=final_step_a)
+    ta.start()
+    assert metric_entered.wait(timeout=5.0)
+    res_cancel_a = mgr_a.cancel(exp_a)
+    metric_release.set()
+    ta.join(timeout=5.0)
+
+    assert err_a == []
+    final_a = mgr_a.get(exp_a)
+    assert res_cancel_a["status"] == "cancelled"
+    assert final_a["status"] == "cancelled"
+    assert final_a["session"]["state"] == "cancelled"
+    assert final_a["records"] == [] and final_a["truth"] is None
+
+    # --- Tình huống B: cancel đến ngay sau _finalize() khi Observer completed đang giữ luồng ---
+    obs_entered = threading.Event()
+    obs_release = threading.Event()
+
+    class _BlockingCompletedObserver:
+        def on_event(self, event: dict) -> None:
+            if event.get("subsystem") == "session" and event.get("event") == "completed":
+                obs_entered.set()
+                obs_release.wait(timeout=5.0)
+
+    mgr_b = ExperimentManager(
+        ExperimentRunner(
+            aligner_factory=lambda method, *, seed, step_deg: _StubAligner(
+                method, seed=seed, step_deg=step_deg, truth_deg=0.0
+            ),
+            case_provider=_stub_case_provider(),
+            observers=[_BlockingCompletedObserver()],
+        )
+    )
+    exp_b = mgr_b.create({"mode": "step", "config": cfg})["id"]
+    mgr_b.step(exp_b)
+    mgr_b.step(exp_b)
+    err_b: list[BaseException] = []
+
+    def final_step_b():
+        try:
+            mgr_b.step(exp_b)
+        except BaseException as exc:
+            err_b.append(exc)
+
+    tb = threading.Thread(target=final_step_b)
+    tb.start()
+    assert obs_entered.wait(timeout=5.0)
+    res_cancel_b = mgr_b.cancel(exp_b)
+    obs_release.set()
+    tb.join(timeout=5.0)
+
+    assert err_b == []
+    final_b = mgr_b.get(exp_b)
+    assert res_cancel_b["status"] == "completed"
+    assert final_b["status"] == "completed"
+    assert final_b["session"]["state"] == "completed"
+    assert len(final_b["records"]) == 1
+    assert final_b["truth"] is not None
+
+
 def test_health_and_demo_job_return_valid_layout_and_artifacts(tmp_path):
     app = WebApplication(tmp_path / "data")
 

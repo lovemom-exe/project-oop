@@ -27,6 +27,7 @@ from office3d.web.walls import make_wall_estimator
 SUPPORTED_PRESETS = ("P01", "P02", "P03", "P04", "P05", "P06")
 SUPPORTED_A = ("A1", "A2")
 SUPPORTED_B = ("B1", "B2")
+TERMINAL_STATES = frozenset({"completed", "not_converged", "failed", "cancelled"})
 MAX_EXPERIMENT_N = 100_000
 MIN_EXPERIMENT_N = 100
 MAX_EXPERIMENT_ITER = 500
@@ -285,6 +286,29 @@ def _align_points(points: np.ndarray, theta_rad: float) -> np.ndarray:
     return np.ascontiguousarray(points.copy() @ rotation_z(-float(theta_rad)).T, dtype=np.float64)
 
 
+def _bounds_to_display_polygon(
+    bounds_m: Sequence[float], theta_rad: float, ref_theta_rad: float
+) -> list[list[float]]:
+    """Chiếu 4 góc của bounds_m từ hệ góc theta_rad sang hệ hiển thị ref_theta_rad.
+
+    Bảo toàn vị trí tuyệt đối kể cả khi phòng tịnh tiến khỏi gốc vì cả preview và
+    các góc đều quay quanh cùng gốc thế giới. Không làm thay đổi bounds_m hay metrics.
+    """
+    xmin, xmax, ymin, ymax = (float(v) for v in bounds_m)
+    corners = np.array(
+        [
+            [xmin, ymin, 0.0],
+            [xmax, ymin, 0.0],
+            [xmax, ymax, 0.0],
+            [xmin, ymax, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    delta = float(theta_rad) - float(ref_theta_rad)
+    projected = corners @ rotation_z(delta).T
+    return [[round(float(x), 6), round(float(y), 6)] for x, y in projected[:, :2]]
+
+
 def comparable_record(record: dict) -> dict:
     """Loại bỏ thời gian và mã phiên khi so tính tái lập giữa hai lần chạy cùng seed."""
     ignored = {"elapsed_ms", "session_id", "created_at", "preview_xy"}
@@ -333,6 +357,12 @@ class ExperimentSession:
     _wall_iter: Iterator[dict] | None = None
     _aligned_points: np.ndarray | None = None
     _cancelled: bool = False
+    _op_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _state_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _cancel_requested: threading.Event = field(
+        default_factory=threading.Event, init=False, repr=False
+    )
+    _revision: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.points = np.array(self.points, dtype=np.float64, copy=True)
@@ -349,80 +379,171 @@ class ExperimentSession:
             }
         )
 
-    def cancel(self) -> None:
-        if self.state in {"completed", "not_converged", "failed", "cancelled"}:
-            return
-        self._cancelled = True
-        self.state = "cancelled"
+    def _close_iterators(self) -> None:
+        """Chỉ gọi khi đang giữ `_op_lock` để không bao giờ close generator đang chạy."""
         for it in (self._align_iter, self._wall_iter):
             close = getattr(it, "close", None)
             if callable(close):
                 close()
         self._align_iter = None
         self._wall_iter = None
-        self._emit("session", "cancelled")
+
+    def _mark_cancelled_locked(self) -> bool:
+        """Đánh dấu hủy an toàn dưới `_op_lock`; trả True nếu vừa chuyển trạng thái."""
+        with self._state_lock:
+            if self.state in TERMINAL_STATES:
+                return False
+            self._cancelled = True
+            self.state = "cancelled"
+            self.result = None
+            self._revision += 1
+        self._close_iterators()
+        return True
+
+    def cancel(self) -> None:
+        """Đặt cờ hủy ngay nếu chưa kết thúc; không bao giờ close generator đang chạy."""
+        with self._state_lock:
+            if self.state in TERMINAL_STATES:
+                return
+            self._cancel_requested.set()
+        if not self._op_lock.acquire(blocking=False):
+            return
+        try:
+            changed = self._mark_cancelled_locked()
+        finally:
+            self._op_lock.release()
+        if changed:
+            self._emit("session", "cancelled")
 
     def step(self) -> dict:
-        """Thực hiện đúng một lệnh next() thật trên iterator đang hoạt động."""
-        if self._cancelled or self.state == "cancelled":
+        """Thực hiện đúng một lệnh next() thật, đồng bộ riêng theo từng session."""
+        if self._cancel_requested.is_set() or self.state == "cancelled":
             raise RuntimeError("Phiên thí nghiệm đã bị hủy.")
-        if self.state in {"completed", "not_converged", "failed"}:
-            return self.snapshot()
+        pending_events: list[tuple[str, str, dict]] = []
+        with self._op_lock:
+            if self._cancel_requested.is_set() or self.state == "cancelled":
+                if self._mark_cancelled_locked():
+                    pending_events.append(("session", "cancelled", {}))
+                snap = self.snapshot()
+            elif self.state in {"completed", "not_converged", "failed"}:
+                snap = self.snapshot()
+            else:
+                try:
+                    if self.state == "ready":
+                        aligner = self.aligner_factory(
+                            self.config["a"],
+                            seed=self.config["seed"],
+                            step_deg=self.config["step_deg"],
+                        )
+                        self._align_iter = iter(aligner.steps(self.points.copy()))
+                        self.state = "running_a"
+                        pending_events.append(("A", "started", {"method": self.config["a"]}))
 
-        try:
-            if self.state == "ready":
-                aligner = self.aligner_factory(
-                    self.config["a"],
-                    seed=self.config["seed"],
-                    step_deg=self.config["step_deg"],
-                )
-                self._align_iter = iter(aligner.steps(self.points.copy()))
-                self.state = "running_a"
-                self._emit("A", "started", method=self.config["a"])
+                    if self.state == "running_a":
+                        assert self._align_iter is not None
+                        t0 = time.perf_counter()
+                        raw = next(self._align_iter)
+                        self.elapsed_ms += (time.perf_counter() - t0) * 1000.0
+                        if self._cancel_requested.is_set():
+                            self._mark_cancelled_locked()
+                            pending_events.append(("session", "cancelled", {}))
+                        else:
+                            clean = _validate_a_step(raw, len(self.history_a) + 1)
+                            self.history_a.append(clean)
+                            self._revision += 1
+                            pending_events.append(("A", "step", {"step": clean}))
+                            if clean["done"]:
+                                self._aligned_points = _align_points(
+                                    self.points, clean["theta_rad"]
+                                )
+                                self.preview_xy = _subsample_xy(
+                                    self._aligned_points, int(self.config["seed"])
+                                )
+                                estimator = self.wall_factory(
+                                    self.config["b"],
+                                    epsilon_m=self.config["epsilon_m"],
+                                    max_iter=self.config["max_iter"],
+                                )
+                                self._wall_iter = iter(estimator.steps(self._aligned_points.copy()))
+                                self.state = "running_b"
+                                pending_events.append(
+                                    ("B", "started", {"method": self.config["b"]})
+                                )
+                    elif self.state == "running_b":
+                        assert self._wall_iter is not None
+                        t0 = time.perf_counter()
+                        raw = next(self._wall_iter)
+                        self.elapsed_ms += (time.perf_counter() - t0) * 1000.0
+                        if self._cancel_requested.is_set():
+                            self._mark_cancelled_locked()
+                            pending_events.append(("session", "cancelled", {}))
+                        else:
+                            clean = _validate_b_step(raw, len(self.history_b) + 1)
+                            self.history_b.append(clean)
+                            self._revision += 1
+                            pending_events.append(("B", "step", {"step": clean}))
+                            if clean["done"]:
+                                if self._finalize(clean, emit=False):
+                                    assert self.result is not None
+                                    pending_events.append(
+                                        (
+                                            "session",
+                                            "completed",
+                                            {"status": self.state, "result": self.result},
+                                        )
+                                    )
+                                else:
+                                    pending_events.append(("session", "cancelled", {}))
+                except StopIteration:
+                    if self._cancel_requested.is_set():
+                        self._mark_cancelled_locked()
+                        pending_events.append(("session", "cancelled", {}))
+                    else:
+                        with self._state_lock:
+                            if self._cancel_requested.is_set():
+                                self._cancelled = True
+                                self.state = "cancelled"
+                                self.result = None
+                                self._revision += 1
+                                cancelled_now = True
+                            else:
+                                self.state = "failed"
+                                self.error = "Iterator kết thúc trước khi trả done=True."
+                                self._revision += 1
+                                cancelled_now = False
+                        self._close_iterators()
+                        if cancelled_now:
+                            pending_events.append(("session", "cancelled", {}))
+                        else:
+                            pending_events.append(("session", "failed", {"error": self.error}))
+                except Exception as exc:
+                    if self._cancel_requested.is_set():
+                        self._mark_cancelled_locked()
+                        pending_events.append(("session", "cancelled", {}))
+                    else:
+                        with self._state_lock:
+                            if self._cancel_requested.is_set():
+                                self._cancelled = True
+                                self.state = "cancelled"
+                                self.result = None
+                                self._revision += 1
+                                cancelled_now = True
+                            else:
+                                self.state = "failed"
+                                self.error = str(exc)
+                                self._revision += 1
+                                cancelled_now = False
+                        self._close_iterators()
+                        if cancelled_now:
+                            pending_events.append(("session", "cancelled", {}))
+                        else:
+                            pending_events.append(("session", "failed", {"error": self.error}))
+                snap = self.snapshot()
+        for subsystem, event_type, data in pending_events:
+            self._emit(subsystem, event_type, **data)
+        return snap
 
-            if self.state == "running_a":
-                assert self._align_iter is not None
-                t0 = time.perf_counter()
-                raw = next(self._align_iter)
-                self.elapsed_ms += (time.perf_counter() - t0) * 1000.0
-                clean = _validate_a_step(raw, len(self.history_a) + 1)
-                self.history_a.append(clean)
-                self._emit("A", "step", step=clean)
-                if clean["done"]:
-                    self._aligned_points = _align_points(self.points, clean["theta_rad"])
-                    self.preview_xy = _subsample_xy(self._aligned_points, int(self.config["seed"]))
-                    estimator = self.wall_factory(
-                        self.config["b"],
-                        epsilon_m=self.config["epsilon_m"],
-                        max_iter=self.config["max_iter"],
-                    )
-                    self._wall_iter = iter(estimator.steps(self._aligned_points.copy()))
-                    self.state = "running_b"
-                    self._emit("B", "started", method=self.config["b"])
-                return self.snapshot()
-
-            if self.state == "running_b":
-                assert self._wall_iter is not None
-                t0 = time.perf_counter()
-                raw = next(self._wall_iter)
-                self.elapsed_ms += (time.perf_counter() - t0) * 1000.0
-                clean = _validate_b_step(raw, len(self.history_b) + 1)
-                self.history_b.append(clean)
-                self._emit("B", "step", step=clean)
-                if clean["done"]:
-                    self._finalize(clean)
-                return self.snapshot()
-        except StopIteration:
-            self.state = "failed"
-            self.error = "Iterator kết thúc trước khi trả done=True."
-            self._emit("session", "failed", error=self.error)
-        except Exception as exc:
-            self.state = "failed"
-            self.error = str(exc)
-            self._emit("session", "failed", error=self.error)
-        return self.snapshot()
-
-    def _finalize(self, last_b: dict) -> None:
+    def _finalize(self, last_b: dict, *, emit: bool = True) -> bool:
         last_a = self.history_a[-1]
         converged = last_b.get("converged", True)
         if (
@@ -443,7 +564,7 @@ class ExperimentSession:
         computed: dict = {}
         for metric in self.metrics:
             computed.update(metric.compute(raw_result, self.truth))
-        self.result = {
+        final_result = {
             "preset": self.config["preset"],
             "n": self.config["n"],
             "seed": self.config["seed"],
@@ -459,27 +580,60 @@ class ExperimentSession:
             "status": status,
             **computed,
         }
-        self.state = status
-        self._emit("session", "completed", status=status, result=self.result)
+        # Điểm tuyến tính hoá duy nhất giữa finalize và cancel đồng thời.
+        with self._state_lock:
+            if self._cancel_requested.is_set():
+                self._cancelled = True
+                self.state = "cancelled"
+                self.result = None
+                self._revision += 1
+                committed = False
+            else:
+                self.result = final_result
+                self.state = status
+                self._revision += 1
+                committed = True
+        self._close_iterators()
+        if emit:
+            if committed:
+                self._emit("session", "completed", status=status, result=final_result)
+            else:
+                self._emit("session", "cancelled")
+        return committed
 
     def run_all(self) -> dict:
-        while self.state in {"ready", "running_a", "running_b"} and not self._cancelled:
+        while (
+            self.state in {"ready", "running_a", "running_b"}
+            and not self._cancel_requested.is_set()
+        ):
             self.step()
+        if self._cancel_requested.is_set():
+            self.cancel()
         return self.snapshot()
 
     def snapshot(self) -> dict:
+        with self._state_lock:
+            state = self.state
+            revision = self._revision
+            error = self.error
+            result = copy.deepcopy(self.result) if self.result is not None else None
+            history_a = list(self.history_a)
+            history_b = list(self.history_b)
+            preview_xy = list(self.preview_xy)
+            elapsed_ms = round(self.elapsed_ms, 4)
         return {
             "session_id": self.session_id,
-            "state": self.state,
-            "error": self.error,
+            "state": state,
+            "revision": revision,
+            "error": error,
             "config": self.config,
             "step_mode": "live_iterator",
-            "elapsed_ms": round(self.elapsed_ms, 4),
-            "history_a": list(self.history_a),
-            "history_b": list(self.history_b),
-            "result": self.result,
-            "preview_xy": self.preview_xy,
-            "truth": dict(self.truth) if self.state in {"completed", "not_converged"} else None,
+            "elapsed_ms": elapsed_ms,
+            "history_a": history_a,
+            "history_b": history_b,
+            "result": result,
+            "preview_xy": preview_xy,
+            "truth": dict(self.truth) if state in {"completed", "not_converged"} else None,
         }
 
 
@@ -683,6 +837,7 @@ class ExperimentManager:
         self._records: dict[str, dict] = {}
         self._sessions: dict[str, ExperimentSession] = {}
         self._cancels: dict[str, threading.Event] = {}
+        self._revisions: dict[str, int] = {}
         self._order: list[str] = []
         if runner is not None:
             self._runner = runner
@@ -727,6 +882,7 @@ class ExperimentManager:
             self._records.pop(old_id, None)
             self._sessions.pop(old_id, None)
             self._cancels.pop(old_id, None)
+            self._revisions.pop(old_id, None)
 
     def create(self, payload: dict) -> dict:
         if not self.availability()["available"]:
@@ -748,6 +904,7 @@ class ExperimentManager:
             session = self._runner.start_session(config, session_id=exp_id)
             with self._lock:
                 self._sessions[exp_id] = session
+                self._revisions[exp_id] = session._revision
                 self._records[exp_id] = {
                     "id": exp_id,
                     "mode": "step",
@@ -801,31 +958,47 @@ class ExperimentManager:
                 if exp_id in self._records:
                     self._records[exp_id]["preview_xy"] = preview
             if mode == "compare":
-                preview_aligned = False
+                ref_theta: float | None = None
+                decorated: list[dict] = []
 
                 def on_rec(rec: dict) -> None:
-                    nonlocal preview_aligned
+                    nonlocal ref_theta
                     if cancel_event.is_set():
                         return
                     aligned_preview = None
                     theta = rec.get("theta_rad")
+                    bounds = rec.get("bounds_m")
                     if (
-                        not preview_aligned
+                        ref_theta is None
                         and isinstance(theta, (int, float))
                         and math.isfinite(theta)
                     ):
+                        ref_theta = float(theta)
                         aligned_preview = _subsample_xy(
-                            _align_points(points_arr, float(theta)), config["seed"]
+                            _align_points(points_arr, ref_theta), config["seed"]
                         )
-                        preview_aligned = True
+                    rec_out = dict(rec)
+                    if (
+                        ref_theta is not None
+                        and isinstance(theta, (int, float))
+                        and math.isfinite(theta)
+                        and isinstance(bounds, (list, tuple))
+                        and len(bounds) == 4
+                        and all(isinstance(v, (int, float)) and math.isfinite(v) for v in bounds)
+                    ):
+                        rec_out["overlay_polygon_xy"] = _bounds_to_display_polygon(
+                            bounds, float(theta), ref_theta
+                        )
+                    decorated.append(rec_out)
                     with self._lock:
                         entry = self._records.get(exp_id)
                         if entry is not None and not cancel_event.is_set():
-                            entry["records"].append(rec)
+                            entry["records"].append(rec_out)
                             if aligned_preview is not None:
                                 entry["preview_xy"] = aligned_preview
+                                entry["preview_frame_theta_rad"] = ref_theta
 
-                records = self._runner.compare_matrix(
+                self._runner.compare_matrix(
                     preset=config["preset"],
                     n=config["n"],
                     seed=config["seed"],
@@ -838,11 +1011,13 @@ class ExperimentManager:
                 )
                 with self._lock:
                     entry = self._records.get(exp_id)
-                    if entry is not None:
+                    if entry is not None and entry["status"] not in TERMINAL_STATES:
                         if cancel_event.is_set():
                             entry["status"] = "cancelled"
+                            entry["truth"] = None
+                            entry["records"] = []
                         else:
-                            entry["records"] = records
+                            entry["records"] = decorated
                             entry["truth"] = dict(truth)
                             entry["status"] = "completed"
             else:
@@ -850,48 +1025,91 @@ class ExperimentManager:
                     config, case_data=(points_arr, truth), session_id=exp_id
                 )
                 with self._lock:
+                    entry = self._records.get(exp_id)
+                    if entry is None:
+                        return
                     self._sessions[exp_id] = session
+                    self._revisions[exp_id] = session._revision
+                    if cancel_event.is_set() or entry["status"] == "cancelled":
+                        session.cancel()
+                        self._publish_session_snapshot_locked(
+                            exp_id, session.snapshot(), cancel_event
+                        )
+                        return
                 while session.state in {"ready", "running_a", "running_b"}:
                     if cancel_event.is_set():
                         session.cancel()
                         break
-                    session.step()
+                    snap = session.step()
+                    with self._lock:
+                        self._publish_session_snapshot_locked(exp_id, snap, cancel_event)
+                final_snap = session.snapshot()
                 with self._lock:
-                    entry = self._records.get(exp_id)
-                    if entry is not None:
-                        entry["session"] = session.snapshot()
-                        entry["preview_xy"] = session.preview_xy
-                        entry["status"] = session.state
-                        entry["error"] = session.error
-                        if session.result is not None:
-                            entry["records"] = [session.result]
-                            entry["truth"] = dict(truth)
+                    self._publish_session_snapshot_locked(exp_id, final_snap, cancel_event)
         except Exception as exc:
             with self._lock:
                 entry = self._records.get(exp_id)
-                if entry is not None:
+                if entry is not None and entry["status"] not in TERMINAL_STATES:
                     entry["status"] = "failed"
                     entry["error"] = str(exc)
+
+    def _publish_session_snapshot_locked(
+        self, exp_id: str, snap: dict, ev: threading.Event | None
+    ) -> None:
+        """Chỉ công bố snapshot khi revision mới hơn bản đã công bố; giữ nguyên phiên kết thúc."""
+        entry = self._records.get(exp_id)
+        if entry is None:
+            return
+        rev = int(snap.get("revision", 0))
+        latest_rev = self._revisions.get(exp_id, -1)
+        if entry["status"] in TERMINAL_STATES:
+            # Nếu phiên đã được đánh dấu cancelled trong lúc next() đang chạy, chỉ đồng bộ
+            # trường session khi snap cũng đã chuyển sang cancelled với revision mới hơn.
+            if entry["status"] == "cancelled" and snap.get("state") == "cancelled":
+                if rev > latest_rev:
+                    entry["session"] = snap
+                    self._revisions[exp_id] = rev
+            return
+        if rev <= latest_rev:
+            return
+        if snap["state"] == "cancelled":
+            self._revisions[exp_id] = rev
+            entry["session"] = snap
+            entry["status"] = "cancelled"
+            entry["truth"] = None
+            entry["records"] = []
+            return
+        if ev is not None and ev.is_set() and snap["state"] not in TERMINAL_STATES:
+            self._revisions[exp_id] = rev
+            entry["session"] = snap
+            entry["status"] = "cancelled"
+            entry["truth"] = None
+            entry["records"] = []
+            return
+        self._revisions[exp_id] = rev
+        entry["session"] = snap
+        entry["status"] = snap["state"]
+        entry["preview_xy"] = snap["preview_xy"]
+        entry["error"] = snap["error"]
+        if snap["result"] is not None:
+            entry["records"] = [snap["result"]]
+            entry["truth"] = snap["truth"]
 
     def step(self, exp_id: str) -> dict:
         with self._lock:
             session = self._sessions.get(exp_id)
             entry = self._records.get(exp_id)
+            ev = self._cancels.get(exp_id)
             if entry is None:
                 raise KeyError(exp_id)
             if session is None:
                 raise ValueError("Phiên này không ở chế độ chạy từng bước.")
+            if entry["status"] == "cancelled" or (ev is not None and ev.is_set()):
+                raise RuntimeError("Phiên thí nghiệm đã bị hủy.")
+        # Không giữ global lock trong suốt lệnh next().
         snap = session.step()
         with self._lock:
-            entry = self._records.get(exp_id)
-            if entry is not None:
-                entry["session"] = snap
-                entry["status"] = snap["state"]
-                entry["preview_xy"] = snap["preview_xy"]
-                entry["error"] = snap["error"]
-                if snap["result"] is not None:
-                    entry["records"] = [snap["result"]]
-                    entry["truth"] = snap["truth"]
+            self._publish_session_snapshot_locked(exp_id, snap, ev)
         return self.get(exp_id)
 
     def cancel(self, exp_id: str) -> dict:
@@ -899,16 +1117,43 @@ class ExperimentManager:
             entry = self._records.get(exp_id)
             if entry is None:
                 raise KeyError(exp_id)
+            # Idempotent: phiên đã kết thúc thì giữ nguyên toàn bộ kết quả đã công bố.
+            if entry["status"] in TERMINAL_STATES:
+                return copy.deepcopy(entry)
             ev = self._cancels.get(exp_id)
-            if ev is not None:
-                ev.set()
             session = self._sessions.get(exp_id)
-            if session is not None:
-                session.cancel()
-                entry["session"] = session.snapshot()
-            if entry["status"] in {"ready", "running", "running_a", "running_b"}:
+            if session is None:
+                if ev is not None:
+                    ev.set()
                 entry["status"] = "cancelled"
-        return self.get(exp_id)
+                entry["truth"] = None
+                entry["records"] = []
+                return copy.deepcopy(entry)
+
+        # Có session (step/run): gọi cancel non-blocking trên session trước khi đổi entry
+        # để nếu _finalize() vừa hoàn tất xong thì vẫn bảo toàn kết quả completed.
+        session.cancel()
+        snap = session.snapshot()
+        with self._lock:
+            entry = self._records.get(exp_id)
+            if entry is None:
+                raise KeyError(exp_id)
+            if entry["status"] in TERMINAL_STATES:
+                return copy.deepcopy(entry)
+            if snap["state"] in {"completed", "not_converged", "failed"}:
+                self._publish_session_snapshot_locked(exp_id, snap, ev)
+            elif snap["state"] == "cancelled":
+                if ev is not None:
+                    ev.set()
+                self._publish_session_snapshot_locked(exp_id, snap, ev)
+            else:
+                # Session đang chạy next()/metric và đã nhận _cancel_requested dưới _state_lock.
+                if ev is not None:
+                    ev.set()
+                entry["status"] = "cancelled"
+                entry["truth"] = None
+                entry["records"] = []
+            return copy.deepcopy(entry)
 
     def get(self, exp_id: str) -> dict:
         with self._lock:
