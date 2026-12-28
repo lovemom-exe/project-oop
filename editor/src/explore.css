@@ -487,7 +487,12 @@ body:has(#viewer:not([hidden])) header {
   background: #ffffff;
   overflow: hidden;
 }
-.exp-overlay svg { display: block; width: 100%; height: auto }
+.exp-overlay svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: clamp(340px, 100vh - 440px, 640px);
+}
 .exp-table-wrap { overflow-x: auto; border-top: 1px solid var(--line) }
 .exp-table {
   width: 100%;

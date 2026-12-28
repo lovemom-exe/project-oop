@@ -1,9 +1,5 @@
 // Phân hệ thí nghiệm A × B trên giao diện cục bộ.
-// Dùng import.meta.glob với đường dẫn tường minh để Vite build được khi module A chưa ghép.
-
-const alignmentModules = typeof import.meta.glob === 'function'
-  ? import.meta.glob('./alignment-controls.js')
-  : {};
+import { mountAlignmentControls } from './alignment-controls.js';
 
 export const PAIR_COLORS = {
   A1B1: '#2563eb',
@@ -92,8 +88,14 @@ export function validateConfigJson(raw) {
     throw new Error('Tệp cấu hình phải là đối tượng JSON.');
   }
   if (raw.version !== 1) throw new Error('Chỉ hỗ trợ cấu hình version = 1.');
-  if (!Object.hasOwn(PRESET_LABELS, raw.preset)) {
+  if (typeof raw.preset !== 'string' || !Object.hasOwn(PRESET_LABELS, raw.preset)) {
     throw new Error('Preset không hợp lệ (chọn P01 đến P06).');
+  }
+  for (const key of ['n', 'seed', 'step_deg', 'epsilon_m', 'max_iter']) {
+    const value = raw[key];
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) {
+      throw new Error(`Tham số ${key} phải là số.`);
+    }
   }
   const n = Number(raw.n);
   if (!Number.isInteger(n) || n < 100 || n > 100000) {
@@ -334,51 +336,19 @@ export function buildOverlaySvg(view) {
   </svg>`;
 }
 
-export async function mountAlignmentSelector(root, initial, onChange) {
-  const loader = alignmentModules['./alignment-controls.js'];
-  if (loader) {
-    const mod = await loader();
-    if (typeof mod.mountAlignmentControls === 'function') {
-      return mod.mountAlignmentControls(root, onChange);
-    }
-  }
-  root.replaceChildren();
-  const methodLabel = document.createElement('label');
-  methodLabel.textContent = 'Căn góc (A)';
-  const select = document.createElement('select');
-  select.id = 'exp-a';
-  select.setAttribute('aria-label', 'Thuật toán căn góc A');
-  for (const m of ['A1', 'A2']) {
-    select.add(new Option(m === 'A1' ? 'A1 (Quét lưới)' : 'A2 (Tối ưu)', m));
-  }
-  select.value = initial.a;
-  methodLabel.append(select);
-
-  const stepLabel = document.createElement('label');
-  stepLabel.textContent = 'Bước góc (°)';
-  const stepInput = document.createElement('input');
-  stepInput.id = 'exp-step-deg';
-  stepInput.type = 'number';
-  stepInput.min = '0.05';
-  stepInput.max = '45';
-  stepInput.step = '0.25';
-  stepInput.value = String(initial.step_deg);
-  stepLabel.append(stepInput);
-
-  const notify = () => onChange({ method: select.value, step_deg: Number(stepInput.value) || 1 });
-  select.addEventListener('change', notify);
-  stepInput.addEventListener('input', notify);
-  root.append(methodLabel, stepLabel);
-  notify();
-  return () => {
-    select.removeEventListener('change', notify);
-    stepInput.removeEventListener('input', notify);
-  };
+export function mountAlignmentSelector(root, initial, onChange) {
+  return mountAlignmentControls(root, onChange, { method: initial.a, step_deg: initial.step_deg });
 }
 
 function fmt(val, digits = 2) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
   return Number(val).toFixed(digits);
+}
+
+// Giữ đủ chữ số để phân biệt sai số nhỏ của hai bộ ước lượng tường.
+function fmtError(value) {
+  if (value > 0 && value < 0.0001) return '<0.0001';
+  return fmt(value, value > 0 && value < 0.1 ? 4 : 2);
 }
 
 function downloadBlob(blob, filename) {
@@ -427,6 +397,8 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   let cleanupAlign = null;
   let currentView = adaptExperimentView(null);
   let initialized = false;
+  let lifecycle = 0;
+  let loadId = 0;
   let detachLog = null;
   const eventLog = [];
 
@@ -491,17 +463,24 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     const overlayBox = q('exp-overlay');
     overlayBox.innerHTML = buildOverlaySvg(view);
 
+    const caption = q('exp-caption');
+    const preset = view.records[0]?.preset;
+    if (caption) {
+      caption.textContent = preset
+        ? `Kết quả ${preset} trên dữ liệu tổng hợp (m, m²)`
+        : 'Kết quả trên dữ liệu tổng hợp (m, m²)';
+    }
     const tbody = q('exp-results-body');
     tbody.replaceChildren(...view.records.map((rec) => {
       const tr = document.createElement('tr');
       const cells = [
         rec.pair,
-        fmt(rec.angle_error_deg, 2),
+        fmtError(rec.angle_error_deg),
         fmt(rec.edge_long_m, 3),
         fmt(rec.edge_short_m, 3),
-        fmt(rec.max_edge_error_pct, 2),
+        fmtError(rec.max_edge_error_pct),
         fmt(rec.area_m2, 3),
-        fmt(rec.area_error_pct, 2),
+        fmtError(rec.area_error_pct),
         fmt(rec.elapsed_ms, 1),
         String(rec.iterations ?? '—'),
         rec.delta_m === null || rec.delta_m === undefined ? '—' : fmt(rec.delta_m, 4),
@@ -534,10 +513,10 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     q('exp-b').value = config.b;
     q('exp-epsilon').value = String(config.epsilon_m);
     q('exp-max-iter').value = String(config.max_iter);
-    const aEl = q('exp-a');
-    if (aEl) aEl.value = config.a;
-    const stepEl = q('exp-step-deg');
-    if (stepEl) stepEl.value = String(config.step_deg);
+    cleanupAlign?.();
+    cleanupAlign = mountAlignmentSelector(q('exp-align-root'), config, (state) => {
+      config = { ...config, a: state.method, step_deg: state.step_deg };
+    });
   }
 
   function readConfigFromForm() {
@@ -545,10 +524,10 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       version: 1,
       preset: q('exp-preset').value,
       n: Number(q('exp-n').value),
-      seed: Number(q('exp-seed').value),
-      a: q('exp-a')?.value ?? config.a,
+      seed: q('exp-seed').value,
+      a: config.a,
       b: q('exp-b').value,
-      step_deg: Number(q('exp-step-deg')?.value ?? config.step_deg),
+      step_deg: config.step_deg,
       epsilon_m: Number(q('exp-epsilon').value),
       max_iter: Number(q('exp-max-iter').value),
     });
@@ -601,14 +580,6 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   }
 
   async function start(mode) {
-    const prevId = activeId;
-    const prevStatus = activeStatus;
-    activeId = null;
-    activeStatus = null;
-    stepping = false;
-    cancelInFlight();
-    cancelIfActive(prevId, prevStatus);
-    const token = runToken;
     let nextCfg;
     try {
       nextCfg = readConfigFromForm();
@@ -616,8 +587,9 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       setStatus(error.message, true);
       return;
     }
+    clearSession();
+    const token = runToken;
     config = nextCfg;
-    render(adaptExperimentView(null));
     setStatus(mode === 'compare' ? 'Đang chạy 4 cặp A1B1 đến A2B2…' : 'Đang khởi tạo phiên từng bước…');
     hub.emit({ subsystem: 'session', type: 'started', message: `Bắt đầu ${mode} trên ${config.preset}` });
     try {
@@ -679,7 +651,7 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     }
   }
 
-  async function reset() {
+  function clearSession() {
     const idToCancel = activeId;
     const statusToCancel = activeStatus;
     activeId = null;
@@ -689,30 +661,33 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     render(adaptExperimentView(null));
     eventLog.length = 0;
     q('exp-log')?.replaceChildren();
-    setStatus('Đã đặt lại phiên thí nghiệm.');
     cancelIfActive(idToCancel, statusToCancel);
+  }
+
+  function reset() {
+    clearSession();
+    setStatus('Đã đặt lại phiên thí nghiệm.');
     hub.emit({ subsystem: 'session', type: 'cancelled', message: 'Đã đặt lại' });
   }
 
   async function init() {
     if (initialized) return capabilities;
     initialized = true;
+    const generation = ++lifecycle;
+    let data;
     try {
       const res = await fetchImpl('/api/experiments/capabilities');
-      if (!res.ok) return null;
-      capabilities = await res.json();
+      if (res.ok) data = await res.json();
     } catch {
-      capabilities = null;
-      return null;
+      data = null;
     }
+    if (generation !== lifecycle) return null;
+    capabilities = data ?? null;
     if (!capabilities?.available) {
       setStatus(capabilities?.reason || 'Phân hệ A chưa sẵn sàng trên máy chủ.', true);
       return capabilities;
     }
     detachLog = hub.subscribe(appendLog);
-    cleanupAlign = await mountAlignmentSelector(q('exp-align-root'), config, (state) => {
-      config = { ...config, a: state.method, step_deg: state.step_deg };
-    });
     q('exp-run-compare').onclick = () => start('compare');
     q('exp-run-step').onclick = () => start('step');
     q('exp-step-next').onclick = () => stepNext();
@@ -743,13 +718,21 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       const file = event.target.files?.[0];
       event.target.value = '';
       if (!file) return;
+      const request = ++loadId;
+      const token = runToken;
+      let loaded;
       try {
-        config = parseConfigJson(await file.text());
-        syncFormFromConfig();
-        setStatus(`Đã nạp cấu hình ${config.preset} (seed ${config.seed}).`);
+        const text = await file.text();
+        if (token !== runToken || request !== loadId) return;
+        loaded = parseConfigJson(text);
       } catch (error) {
-        setStatus(error.message, true);
+        if (token === runToken && request === loadId) setStatus(error.message, true);
+        return;
       }
+      clearSession();
+      config = loaded;
+      syncFormFromConfig();
+      setStatus(`Đã nạp cấu hình ${config.preset} (seed ${config.seed}).`);
     };
     syncFormFromConfig();
     render(adaptExperimentView(null));
@@ -758,14 +741,22 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   }
 
   function detach() {
-    cancelInFlight();
-    if (activeId) {
-      const id = activeId;
-      const status = activeStatus;
-      activeId = null;
-      activeStatus = null;
-      cancelIfActive(id, status);
+    if (!initialized) return;
+    if (cleanupAlign) {
+      try {
+        config = readConfigFromForm();
+      } catch {
+        // Giữ cấu hình hợp lệ gần nhất nếu người dùng còn nhập dở.
+      }
     }
+    lifecycle += 1;
+    capabilities = null;
+    clearSession();
+    for (const id of ['run-compare', 'run-step', 'step-next', 'reset', 'export-csv',
+      'export-png', 'save-config', 'load-config']) {
+      q('exp-' + id).onclick = null;
+    }
+    q('exp-config-file').onchange = null;
     cleanupAlign?.();
     cleanupAlign = null;
     detachLog?.();

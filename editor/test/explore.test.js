@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inputKind, openJob } from '../src/explore-job.js';
+import { inputKind, openJob, savedSession } from '../src/explore-job.js';
 import { planSvg } from '../src/plan-preview.js';
 
 const file = (name) => new File(['example'], name);
@@ -105,4 +105,15 @@ test('gửi cả ba PLY trong một lượt và chỉ mở kết quả từ các
   assert.deepEqual(result.failed, ['b.PLY']);
   assert.deepEqual(await openBatch({ ids: saved }, () => {}), result);
   assert.equal(submissions, 1);
+});
+
+test('khôi phục 3D từ mã phòng và giữ tương thích liên kết job', () => {
+  const first = '0123456789abcdef';
+  const second = 'fedcba9876543210';
+  const read = (search) => savedSession(new URLSearchParams(search));
+  assert.deepEqual(read('rooms=' + first + '&view=3d'), { saved: [first], model: true });
+  assert.deepEqual(read('rooms=' + first + ',' + second), { saved: [first, second], model: false });
+  assert.deepEqual(read('job=' + first + '&view=3d'), { saved: first, model: true });
+  assert.equal(read('rooms=bad&view=3d'), null);
+  assert.equal(read('rooms=' + Array(4).fill(first).join(',')), null);
 });

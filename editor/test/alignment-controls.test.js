@@ -160,3 +160,50 @@ test('từ chối tham số root hoặc onChange không hợp lệ bằng TypeEr
   assert.throws(() => mountAlignmentControls(null, () => {}), TypeError);
   assert.throws(() => mountAlignmentControls(createFakeDomRoot(), null), TypeError);
 });
+
+test('Node và bản Vite đều gắn đúng bộ chọn A, khôi phục A2 và dọn callback', async () => {
+  const { build } = await import('vite');
+  const { fileURLToPath } = await import('node:url');
+  const entry = fileURLToPath(new URL('../src/experiment.js', import.meta.url));
+  const [bundle] = await build({
+    configFile: false,
+    mode: 'api',
+    logLevel: 'silent',
+    build: { write: false, lib: { entry, formats: ['es'] } },
+  });
+  const code = bundle.output.find((chunk) => chunk.isEntry).code;
+  const built = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  for (const mod of [await import('../src/experiment.js'), built]) {
+    const root = createFakeDomRoot();
+    const events = [];
+    const mount = (step_deg) => mod.mountAlignmentSelector(
+      root, { a: 'A2', step_deg }, (state) => events.push(state),
+    );
+    const cleanup = await mount(2);
+    assert.deepEqual(events, [{ method: 'A2', step_deg: 2 }]);
+    const method = root.querySelectByName('a');
+    assert.deepEqual(method.children.map((opt) => opt.textContent), [
+      'A1 · Quét hộp bao thô–tinh', 'A2 · Bỏ phiếu cặp điểm tường',
+    ]);
+    assert.equal(method.value, 'A2');
+    const step = root.querySelectByName('step_deg');
+    assert.equal(step.value, '2');
+    assert.deepEqual(step.children.map((opt) => opt.value), ['4', '2', '1', '0.5']);
+    for (const value of [4, 2, 1, 0.5]) {
+      step.value = String(value);
+      step.dispatchEvent(new Event('change'));
+      assert.deepEqual(events.at(-1), { method: 'A2', step_deg: value });
+    }
+    cleanup();
+    const dispose = await mount(0.25);
+    method.dispatchEvent(new Event('change'));
+    const next = root.querySelectByName('a');
+    next.value = 'A1';
+    next.dispatchEvent(new Event('change'));
+    assert.deepEqual(events.slice(5), [
+      { method: 'A2', step_deg: 0.25 }, { method: 'A1', step_deg: 0.25 },
+    ]);
+    assert.equal(root.children.length, 1);
+    dispose();
+  }
+});

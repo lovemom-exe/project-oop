@@ -169,6 +169,7 @@ test('controller khóa nút Step khi đang gửi và hủy phiên cũ khi start(
       dataset: {},
       children: [],
       replaceChildren(...items) { this.children = items; },
+      appendChild(item) { this.children.push(item); return item; },
       append(...items) { this.children.push(...items); },
       addEventListener() {},
       removeEventListener() {},
@@ -285,6 +286,7 @@ test('late POST trả ID sau khi Reset hoặc start phiên mới đều phải g
       dataset: {},
       children: [],
       replaceChildren(...items) { this.children = items; },
+      appendChild(item) { this.children.push(item); return item; },
       append(...items) { this.children.push(...items); },
       addEventListener() {},
       removeEventListener() {},
@@ -400,6 +402,7 @@ test('controller không gửi /cancel không cần thiết cho phiên đã hoàn
       dataset: {},
       children: [],
       replaceChildren(...items) { this.children = items; },
+      appendChild(item) { this.children.push(item); return item; },
       append(...items) { this.children.push(...items); },
       addEventListener() {},
       removeEventListener() {},
@@ -475,4 +478,96 @@ test('controller không gửi /cancel không cần thiết cho phiên đã hoàn
     globalThis.document = prevDoc;
     globalThis.Option = prevOption;
   }
+});
+
+test('nạp, chạy và lưu JSON tùy chỉnh, bỏ qua tệp đọc xong sau Reset', async (t) => {
+  const elements = new Map();
+  const panel = {
+    querySelector(key) {
+      if (!elements.has(key)) {
+        elements.set(key, {
+          dataset: {},
+          replaceChildren(...children) { this.children = children; },
+        });
+      }
+      return elements.get(key);
+    },
+  };
+  const el = (id) => panel.querySelector('#exp-' + id);
+  const previous = globalThis.document;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  let saved;
+  globalThis.document = {
+    createElement(tag) {
+      return Object.assign(new EventTarget(), {
+        style: {},
+        children: [],
+        appendChild(node) { this.children.push(node); },
+        append(...nodes) { this.children.push(...nodes); },
+        click() {
+          if (tag === 'a') saved = fetch(this.href).then((response) => response.json());
+        },
+      });
+    },
+  };
+  let submitted;
+  const ctl = createExperimentController(panel, {
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/capabilities')) return Response.json({ available: true });
+      submitted = JSON.parse(options.body).config;
+      return Response.json({
+        id: 'done', status: 'completed', mode: 'compare',
+        records: [{
+          preset: submitted.preset, a: 'A2', b: 'B2', status: 'completed',
+          bounds_m: [0, 5, 0, 4], angle_error_deg: 0,
+          max_edge_error_pct: 0.000612, area_error_pct: 0.00001,
+        }],
+      });
+    },
+  });
+  await ctl.init();
+  const load = (text) => el('config-file').onchange({ target: { files: [{ text }] } });
+  const config = {
+    version: 1, preset: 'P06', n: 3210, seed: 0, a: 'A2', b: 'B2',
+    step_deg: 0.25, epsilon_m: 0.00003, max_iter: 12,
+  };
+  await load(() => JSON.stringify(config));
+  const step = el('align-root').children[0].children[1].children[1];
+  assert.equal(step.value, '0.25');
+  assert.equal(step.children.at(-1).value, '0.25');
+  await el('run-compare').onclick();
+  assert.deepEqual(submitted, config);
+  const cells = el('results-body').children[0].children;
+  assert.equal(cells[1].textContent, '0.00');
+  assert.equal(cells[4].textContent, '0.0006');
+  assert.equal(cells[6].textContent, '<0.0001');
+  assert.match(el('caption').textContent, /P06/);
+  el('save-config').onclick();
+  el('preset').value = 'P01';
+  const restored = await saved;
+  assert.deepEqual(restored, config);
+  await load(() => JSON.stringify(restored));
+  assert.equal(el('preset').value, 'P06');
+  assert.equal(ctl.getState().activeId, null);
+  assert.equal(el('results-body').children.length, 0);
+  assert.equal(el('export-csv').disabled, true);
+  ctl.detach();
+  await ctl.init();
+  assert.deepEqual(ctl.getState().config, config);
+  assert.equal(ctl.hub.size(), 1);
+  await load(() => JSON.stringify({ ...config, step_deg: false }));
+  assert.match(el('status').textContent, /phải là số/);
+  let finish;
+  const pending = load(() => new Promise((resolve) => { finish = resolve; }));
+  ctl.reset();
+  finish(JSON.stringify(DEFAULT_CONFIG));
+  await pending;
+  assert.deepEqual(ctl.getState().config, config);
+  assert.match(el('status').textContent, /Đã đặt lại/);
+  ctl.detach();
+  assert.equal(ctl.hub.size(), 0);
+  assert.equal(el('run-step').onclick, null);
 });

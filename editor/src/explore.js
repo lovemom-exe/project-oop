@@ -1,7 +1,7 @@
 import './icons.js';
 import { samplePicker } from './sample-picker.js';
 import { createDisclosure } from './interaction.js';
-import { openBatch, openJob } from './explore-job.js';
+import { openBatch, openJob, savedSession } from './explore-job.js';
 import { createSheet } from './sheet.js';
 import { planSvg } from './plan-preview.js';
 import { printPlan } from './print.js';
@@ -18,12 +18,16 @@ const markSample = samplePicker(process);
 const scan = el('show-scan');
 const cut = el('cut');
 let experimentCtl, experimentReady = false;
+let experimentGeneration = 0;
 
 async function ensureExperimentTab() {
   if (!local || experimentCtl) return;
+  const generation = ++experimentGeneration;
   const { createExperimentController } = await import('./experiment.js');
+  if (generation !== experimentGeneration) return;
   experimentCtl = createExperimentController(el('experiment-panel'));
   const caps = await experimentCtl.init();
+  if (generation !== experimentGeneration) return;
   experimentReady = Boolean(caps?.available);
   el('view-experiment').hidden = !experimentReady;
 }
@@ -78,6 +82,11 @@ function setView(mode) {
   el('scan-controls').hidden = !current?.section || isExp;
   el('view-plan').setAttribute('aria-pressed', String(isPlan));
   el('view-model').setAttribute('aria-pressed', String(isModel));
+  if (current && local && !isExp && savedSession(query)) {
+    if (isModel) query.set('view', '3d');
+    else query.delete('view');
+    history.replaceState(null, '', location.pathname + '?' + query);
+  }
   el('view-experiment').setAttribute('aria-pressed', String(isExp));
   el('notice').textContent = '';
   el('cut-control').hidden = !isModel || !scan.checked;
@@ -93,6 +102,7 @@ function setModel(active) {
 
 function reset(keepBatch = false) {
   if (busy) return;
+  experimentGeneration += 1;
   experimentCtl?.detach();
   experimentCtl = null;
   experimentReady = false;
@@ -127,7 +137,9 @@ function recover(message, gpu = false) {
   stage(message);
   el('progress').hidden = true;
   el('recovery').hidden = false;
-  el('retry').textContent = gpu ? 'Mở kết quả' : 'Thử lại';
+  el('resume-tip').hidden = true;
+  el('retry').textContent = local && savedSession(query)
+    ? 'Kiểm tra lại phiên' : gpu ? 'Mở kết quả' : 'Thử lại';
   el('retry').focus();
 }
 
@@ -138,6 +150,7 @@ async function process(files, saved, demo) {
   busy = true;
   screen('process');
   el('progress').hidden = false;
+  el('resume-tip').hidden = !Array.isArray(saved);
   el('input-data').hidden = el('recovery').hidden = true;
   const name = demo?.name ?? files[0]?.name;
   el('filename').textContent = files.length > 1 ? files.length + ' tệp' : name ?? 'Phiên đã lưu';
@@ -152,6 +165,7 @@ async function process(files, saved, demo) {
     if (local && (ids || /\.ply$/i.test(files[0]?.name))) {
       if (!ids) await processors;
       batch = await openBatch({ files, ids, up, engine: el('engine').value }, stage, (keys) => {
+        el('resume-tip').hidden = false;
         query.set('rooms', keys.join(','));
         history.replaceState(null, '', location.pathname + '?' + query);
       });
@@ -206,7 +220,12 @@ async function process(files, saved, demo) {
   if (keep3D && current) el('view-model').click();
 }
 
-el('dropzone').onclick = el('retry').onclick = () => picker.click();
+el('dropzone').onclick = () => picker.click();
+el('retry').onclick = () => {
+  const session = local && savedSession(query);
+  if (session) location.reload();
+  else picker.click();
+};
 el('new-project').onclick = el('back').onclick = () => reset();
 picker.onchange = () => {
   process([...picker.files]);
@@ -313,12 +332,9 @@ el('print').onclick = async () => {
 };
 
 const query = new URLSearchParams(location.search);
-const saved = query.get('job');
-const rooms = query.get('rooms');
-if (local && /^[a-f0-9]{16}(,[a-f0-9]{16}){0,2}$/.test(rooms)) {
-  process([], rooms.split(','));
-} else if (local && /^[a-f0-9]{16}$/.test(saved)) {
-  process([], saved).then(() => {
-    if (current && query.get('view') === '3d') el('view-model').click();
+const session = local && savedSession(query);
+if (session) {
+  process([], session.saved).then(() => {
+    if (current && session.model) el('view-model').click();
   });
 }
