@@ -1,3 +1,4 @@
+import { apiFetch } from './private-api.js';
 // Chọn đường xử lý trước khi gửi dữ liệu, kể cả khi kéo thả ngoài hộp chọn tệp.
 import { fileKind } from './files.js';
 import {
@@ -49,7 +50,7 @@ export async function openJob({ files, saved, local, up }, stage) {
     return openLocal(files[0], up);
   }
   let job = saved ? await getJob(saved)
-    : await createUploadJob(files, fetch, kind === 'PLY' ? up : undefined);
+    : await createUploadJob(files, apiFetch, kind === 'PLY' ? up : undefined);
   if (isJobPending(job)) job = await watchJob(job.id, (state) => stage(state.message));
   if (job.status === 'requires_gpu') return job;
   if (job.status !== 'completed') throw new Error(job.message || 'Không dựng được mặt bằng.');

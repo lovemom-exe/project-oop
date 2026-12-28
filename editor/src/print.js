@@ -1,3 +1,4 @@
+import { privateFile, connected } from './private-api.js';
 import { dimensions, scaleNote } from './measurements.js';
 
 // Chọn tỉ lệ chuẩn lớn nhất vừa vùng vẽ A4, kể cả đường dóng và chú thích của SVG.
@@ -14,7 +15,8 @@ export function paperSize(width, height, pixelsPerMeter) {
 }
 
 export async function printPlan({ job, layout, name, drawing = 'floorplan.svg' }) {
-  const url = job.artifact_urls[drawing];
+  const url = await privateFile(job.artifact_urls[drawing]);
+  if (connected) setTimeout(() => URL.revokeObjectURL(url), 60000);
   const response = await fetch(url);
   if (!response.ok) throw new Error('Không lấy được bản vẽ để in.');
   const svg = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');

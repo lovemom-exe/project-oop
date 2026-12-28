@@ -524,3 +524,14 @@ body:has(#viewer:not([hidden])) header {
   body:has(#view-experiment:not([hidden])) #views { left: 50%; max-width: calc(100% - 140px) }
   .exp-row { grid-template-columns: minmax(0, 1fr) }
 }
+
+#access-toggle { margin-top: 14px; padding: 0 8px; color: #244bcc; background: #edf1ff }
+#access-form { display: grid; grid-template-columns: 1fr; gap: 12px }
+#access-form input { width: 100%; padding: 12px; border: 1px solid #9cacc9; border-radius: 9px; font: inherit }
+#access-form div { display: flex; justify-content: flex-end; gap: 18px }
+#access-form button { padding: 0 16px }
+#access-status { color: #a02e2e }
+@media (max-width: 540px) {
+  #access-toggle { margin-top: 10px; font-size: 13px }
+  #upload:has(#processor:not([hidden])) #processor { order: 3; width: 100%; justify-content: center }
+}

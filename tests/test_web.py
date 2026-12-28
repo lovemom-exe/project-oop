@@ -2222,3 +2222,74 @@ def test_chinh_hoang_integration_api_compare_step_cancel_csv(tmp_path):
     st, cancelled = app.request_json("POST", f"/api/experiments/{c_id}/cancel")
     assert st == 200
     assert cancelled["status"] == "cancelled"
+
+
+def test_private_production_permissions(tmp_path):
+    import secrets
+    import threading
+    from http.client import HTTPConnection
+
+    from office3d.web.production import ORIGIN, PrivateApp, PrivateServer
+
+    key = secrets.token_urlsafe(32)
+    app = PrivateApp(tmp_path, key, kaggle=True)
+    with PrivateServer(app, port=0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def call(method, path, token="", body=b"", origin=ORIGIN):
+            headers = {"Origin": origin, "X-Office3D": "batch"}
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            conn = HTTPConnection(*server.server_address, timeout=5)
+            try:
+                conn.request(method, "/api/" + path, body, headers)
+                res = conn.getresponse()
+                assert res.getheader("Cache-Control") == "no-store"
+                return res.status, json.loads(res.read())
+            finally:
+                conn.close()
+
+        try:
+            assert call("GET", "health")[0] == 200
+            for path in ["samples", "jobs/invalid", "experiments/capabilities", "processors"]:
+                assert call("GET", path)[0] == 401
+            assert call("POST", "ply-batches?engine=kaggle")[0] == 401
+            assert call("POST", "login", body=key, origin="https://example.com")[0] == 403
+            assert call("POST", "login", body=b"wrong")[0] == 401
+            status, data = call("POST", "login", body=key)
+            assert status == 200
+            token = data["token"]
+            assert call("GET", "processors", token) == (200, {"kaggle": True})
+            assert call("POST", "logout", token)[0] == 200
+            assert call("GET", "processors", token)[0] == 401
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
+
+
+def test_private_production_limits(tmp_path, monkeypatch):
+    import secrets
+
+    from office3d.web import production
+
+    now = 1.0
+    monkeypatch.setattr(production, "time", type("Clock", (), {"monotonic": lambda: now}))
+    key = secrets.token_urlsafe(32)
+    app = production.PrivateApp(tmp_path, key)
+    _, result = app.login(key.encode())
+    now += production.TTL
+    assert not app.authorized("Bearer " + result["token"])
+    for _ in range(15):
+        assert app.login(b"bad")[0] == 401
+    assert app.login(b"bad")[0] == 429
+    now += 61
+    assert app.login(key.encode())[0] == 200
+    monkeypatch.setattr(WebApplication, "create_batch", lambda *args: {"ids": []})
+    for _ in range(4):
+        app.create_batch([], "z", "kaggle")
+    with pytest.raises(ValueError, match="4 lượt"):
+        app.create_batch([], "z", "kaggle")
+    assert app.create_batch([], "z", "local") == {"ids": []}
+    now += 3600
+    assert app.create_batch([], "z", "kaggle") == {"ids": []}

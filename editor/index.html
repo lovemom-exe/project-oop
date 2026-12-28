@@ -34,6 +34,17 @@
     </div>
   </header>
 
+  <dialog id="access" aria-labelledby="access-title">
+    <form id="access-form">
+      <h2 id="access-title">Máy chủ của nhóm</h2>
+      <p>Đăng nhập để dùng Python, Kaggle riêng tư, ba phòng mẫu và thí nghiệm A × B.</p>
+      <label for="access-key">Mã truy cập</label>
+      <input id="access-key" type="password" required autocomplete="current-password">
+      <p id="access-status" role="status"></p>
+      <div><button type="button" id="access-close">Hủy</button>
+      <button class="primary" id="access-submit">Đăng nhập</button></div>
+    </form>
+  </dialog>
   <input id="open" type="file" hidden accept=".json,.ply">
   <main id="home">
     <div class="intro">
@@ -47,6 +58,7 @@
         <span>hoặc kéo thả tệp vào đây</span>
         <span id="formats"></span>
       </button>
+      <button id="access-toggle" hidden>Đăng nhập nhóm</button>
       <label id="processor" hidden><i data-icon="shield"></i>
         <select id="engine" aria-label="Nơi xử lý PLY">
           <option value="kaggle">Kaggle riêng tư</option>

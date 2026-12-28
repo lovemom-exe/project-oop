@@ -1,3 +1,4 @@
+import { apiFetch, bindAccess, connected, privateFile, protectDownload } from './private-api.js';
 import './icons.js';
 import { samplePicker } from './sample-picker.js';
 import { createDisclosure } from './interaction.js';
@@ -6,7 +7,7 @@ import { createSheet } from './sheet.js';
 import { planSvg } from './plan-preview.js';
 import { printPlan } from './print.js';
 
-const local = import.meta.env.MODE === 'api';
+const local = import.meta.env.MODE === 'api' || connected;
 const el = (id) => document.getElementById(id);
 const menu = createDisclosure(el('export'), el('menu'));
 const picker = el('open');
@@ -25,7 +26,7 @@ async function ensureExperimentTab() {
   const generation = ++experimentGeneration;
   const { createExperimentController } = await import('./experiment.js');
   if (generation !== experimentGeneration) return;
-  experimentCtl = createExperimentController(el('experiment-panel'));
+  experimentCtl = createExperimentController(el('experiment-panel'), { fetchImpl: apiFetch });
   const caps = await experimentCtl.init();
   if (generation !== experimentGeneration) return;
   experimentReady = Boolean(caps?.available);
@@ -38,26 +39,37 @@ el('limits').textContent = local
   ? 'Mở layout.json, PLY theo mét hoặc ZIP kết quả dưới 512 MB. Video và ảnh được lưu cục bộ.'
   : 'Tệp được xử lý trong trình duyệt. Chọn JSON 0.1 tối đa 2 MB hoặc PLY theo mét tối đa ' +
     '64 MB, 1,5 triệu điểm. PLY cần có sàn, trần và bốn tường song song với các trục.';
+bindAccess();
 if (local) {
   picker.multiple = true;
   const engine = el('engine');
   engine.onchange = () => {
     el('formats').textContent = engine.value === 'kaggle'
-      ? '1–3 PLY gửi lên Kaggle · JSON, ZIP mở trên máy'
-      : '1–3 PLY, JSON hoặc ZIP · Dưới 512 MB';
+      ? connected ? '1–3 PLY gửi lên Kaggle · Tệp khác gửi tới máy chủ nhóm'
+        : '1–3 PLY gửi lên Kaggle · JSON, ZIP mở trên máy'
+      : connected ? 'Máy chủ nhóm · PLY, JSON, ZIP, ảnh hoặc video'
+        : '1–3 PLY, JSON hoặc ZIP · Dưới 512 MB';
   };
   engine.onchange();
-  processors = fetch('/api/processors').then((response) => response.json()).then((config) => {
+  processors = apiFetch('/api/processors').then((response) => response.json()).then((config) => {
     if (!config.kaggle) return;
-    engine.value = 'kaggle';
+    if (!connected) engine.value = 'kaggle';
+    engine.querySelector('[value=kaggle]').disabled = false;
     engine.onchange();
     el('processor').hidden = false;
     el('limits').textContent += ' Mỗi lượt Kaggle tạo một bộ dữ liệu và script riêng tư. ' +
-      'Kết quả tự mở khi chạy xong. Dữ liệu vẫn nằm trong tài khoản Kaggle của bạn.';
+      'Kết quả tự mở khi chạy xong. Dữ liệu vẫn nằm trong tài khoản Kaggle đã cấu hình.';
   }).catch(() => false);
   picker.accept += ',.zip,.mp4,.mov,.m4v,.avi,.mkv,.jpg,.jpeg,.png,.webp';
   el('up').add(new Option('Tự động', 'auto'));
   el('notebook').hidden = false;
+  if (connected) {
+    el('processor').hidden = false;
+    engine.querySelector('[value=kaggle]').disabled = true;
+    protectDownload(el('notebook'), message => { el('limits').textContent = message; });
+    el('limits').textContent = 'Khi đăng nhập, tệp được gửi đến máy chủ nhóm. ' +
+      'Chỉ chọn Kaggle nếu bạn muốn gửi PLY đến tài khoản riêng của nhóm.';
+  }
 }
 
 function screen(state) {
@@ -116,6 +128,7 @@ function reset(keepBatch = false) {
   el('print-image').removeAttribute('src');
   document.body.classList.remove('print-ready');
   el('downloads').replaceChildren();
+  if (connected && current?.section) URL.revokeObjectURL(current.section);
   current?.job.release?.();
   if (current) URL.revokeObjectURL(current.preview);
   current = null;
@@ -158,7 +171,7 @@ async function process(files, saved, demo) {
   el('batch-files').textContent = files.map((file) => file.name).join(' · ');
   stage('Đang đọc dữ liệu…');
   el('process').focus();
-  let job, preview;
+  let job, preview, section;
   try {
     const up = el('up').value;
     const ids = Array.isArray(saved) ? saved : null;
@@ -179,6 +192,7 @@ async function process(files, saved, demo) {
         link.hidden = false;
         link.href = job.input_url;
         link.download = job.input_url.split('/').pop();
+        protectDownload(link, stage);
       }
       recover('Cần GPU để tái tạo từ video hoặc nhiều ảnh chồng lấn. ' +
         'Chạy notebook Office3D trên Kaggle hoặc Colab, sau đó mở layout.json.', true);
@@ -188,7 +202,7 @@ async function process(files, saved, demo) {
     const layout = job.layout;
     preview = URL.createObjectURL(new Blob([planSvg(layout)], { type: 'image/svg+xml' }));
     const title = job.name ?? name ?? job.files[0]?.original_name ?? 'Phòng mẫu';
-    const section = job.artifact_urls?.['section.svg'];
+    section = await privateFile(job.artifact_urls?.['section.svg']);
     showSheet(section ?? preview, title);
     await el('plan-image').decode();
     current = { job, layout, name: title, preview, section };
@@ -210,6 +224,7 @@ async function process(files, saved, demo) {
     ensureExperimentTab();
     el('view-plan').focus({ preventScroll: true });
   } catch (error) {
+    if (connected && section) URL.revokeObjectURL(section);
     job?.release?.();
     if (preview) URL.revokeObjectURL(preview);
     recover(error instanceof TypeError
@@ -277,7 +292,12 @@ el('view-model').onclick = async () => {
     model ??= new RoomView(el('viewport'));
     if (model.frame?.room !== target.layout.room) model.load(target.layout);
     if (target.section && !model.scan) {
-      await model.loadScan(target.job.artifact_urls['scan.glb'], cut.valueAsNumber, valid);
+      const url = await privateFile(target.job.artifact_urls['scan.glb']);
+      try {
+        await model.loadScan(url, cut.valueAsNumber, valid);
+      } finally {
+        if (connected) URL.revokeObjectURL(url);
+      }
       if (!valid()) return;
       model.showScan(scan.checked);
       model.frameRoom(target.layout.room);
@@ -311,6 +331,9 @@ el('export').onclick = async () => {
       .map((key) => Object.assign(document.createElement('a'), {
         href: urls[key], download: key, textContent: exports[key],
       })));
+    for (const link of el('downloads').children) {
+      protectDownload(link, message => { el('notice').textContent = message; });
+    }
     menu(true);
   } catch {
     target.preparing = null;

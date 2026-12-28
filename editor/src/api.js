@@ -1,4 +1,5 @@
-async function requestJson(url, options = {}, fetchImpl = fetch) {
+import { apiFetch } from './private-api.js';
+async function requestJson(url, options = {}, fetchImpl = apiFetch) {
   const response = await fetchImpl(url, options);
   const body = await response.json().catch(() => {
     throw new Error('Không nhận được dữ liệu từ API. Hãy chạy máy chủ office3d.web.');
@@ -17,7 +18,7 @@ export function jobFileUrl(jobId, filename) {
   return `${jobUrl(jobId)}/files/${encodeURIComponent(filename)}`;
 }
 
-export function createDemoJob(fetchImpl = fetch) {
+export function createDemoJob(fetchImpl = apiFetch) {
   return requestJson('/api/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -25,18 +26,18 @@ export function createDemoJob(fetchImpl = fetch) {
   }, fetchImpl);
 }
 
-export function createUploadJob(files, fetchImpl = fetch, up) {
+export function createUploadJob(files, fetchImpl = apiFetch, up) {
   const body = new FormData();
   for (const file of files) body.append('files', file, file.name);
   const url = up ? '/api/jobs?up=' + encodeURIComponent(up) : '/api/jobs';
   return requestJson(url, { method: 'POST', body }, fetchImpl);
 }
 
-export function getJob(jobId, fetchImpl = fetch) {
+export function getJob(jobId, fetchImpl = apiFetch) {
   return requestJson(jobUrl(jobId), {}, fetchImpl);
 }
 
-export function getJobLayout(jobId, fetchImpl = fetch) {
+export function getJobLayout(jobId, fetchImpl = apiFetch) {
   return requestJson(`${jobUrl(jobId)}/layout.json`, {}, fetchImpl);
 }
 
@@ -45,7 +46,7 @@ export function isJobPending(job) {
 }
 
 // Hỏi trạng thái tới khi job dừng; gọi `onUpdate` sau mỗi lần hỏi, trả về job cuối cùng.
-export async function watchJob(jobId, onUpdate, { fetchImpl = fetch, intervalMs = 1000 } = {}) {
+export async function watchJob(jobId, onUpdate, { fetchImpl = apiFetch, intervalMs = 1000 } = {}) {
   for (;;) {
     const job = await getJob(jobId, fetchImpl);
     onUpdate(job);
@@ -54,7 +55,7 @@ export async function watchJob(jobId, onUpdate, { fetchImpl = fetch, intervalMs 
   }
 }
 
-export function createPlyBatch(files, up, engine, fetchImpl = fetch) {
+export function createPlyBatch(files, up, engine, fetchImpl = apiFetch) {
   const body = new FormData();
   for (const file of files) body.append('files', file, file.name);
   const query = new URLSearchParams({ engine, up });

@@ -61,6 +61,22 @@ Xem [FLOORPLAN.md](docs/FLOORPLAN.md), [KAGGLE.md](docs/KAGGLE.md),
 
 Địa chỉ phát hành của dự án là [Office3D](https://project-oop.vercel.app/).
 
+**Đăng nhập nhóm** trên tên miền chính để mở các chức năng Python. Sau khi đăng nhập,
+chọn **Máy chủ Python** (mặc định) hoặc **Kaggle riêng tư** rồi tải 1–3 PLY.
+Chọn **Xem phòng mẫu** để dùng Office 9, 15 hoặc 7. Mở phòng rồi chọn **Thí nghiệm**
+để so sánh các cặp A × B. Quay lại trang đầu để đăng xuất.
+
+Mã nhóm cấp quyền chung cho các phiên và dữ liệu của nhóm. Phiên có hạn 8 giờ.
+Máy chủ giới hạn 4 lượt Kaggle mỗi giờ cho cả nhóm trong một lần chạy dịch vụ.
+Tệp gửi lên Kaggle và kết quả được giữ trong tài khoản riêng của nhóm.
+Khi máy chủ ngoại tuyến, dùng trang công khai trong tab mới để xem phòng.
+
+Vercel chuyển tiếp `/api/*` qua HTTPS tới dịch vụ `python -m office3d.web.production`
+trên loopback cổng 18779. Đặt `OFFICE3D_ROOT` trỏ tới thư mục riêng chứa `access-key`
+(khóa ngẫu nhiên 32 byte mã hóa URL-safe, quyền 600), `samples/office_{9,15,7}` và
+`state`. Chỉ bật `OFFICE3D_KAGGLE=1` khi đã cấu hình CLI và wheel trên máy chủ.
+Thay khóa và khởi động lại dịch vụ để thu hồi tất cả phiên.
+
 Bản web tĩnh và bản cục bộ dùng chung trang chính. Chọn hoặc thả một PLY theo mét hay
 `layout.json` để tự mở mặt bằng. Dùng **Xem phòng mẫu** để thử với văn phòng có sẵn đồ đạc.
 Chọn **3D** để xoay mô hình mở trần, **2D** để trở về bản vẽ. Dùng **Tải xuống** để lấy

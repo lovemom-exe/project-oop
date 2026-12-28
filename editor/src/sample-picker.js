@@ -1,3 +1,4 @@
+import { apiFetch, connected } from './private-api.js';
 import cowork from '../../office3d-ui-ux/editor/public/sample-cowork-layout.json';
 import { dimensions } from './measurements.js';
 import { planSvg } from './plan-preview.js';
@@ -18,9 +19,26 @@ export function samplePicker(open) {
       open([], null, room);
     }
   }
-  const examples = scans.length ? scans : [example];
+  let examples = scans.length ? scans : [example];
   let choices = examples, selected;
-  if (!scans.length) {
+  if (connected) {
+    trigger.onclick = async () => {
+      trigger.disabled = true;
+      try {
+        const response = await apiFetch('/api/samples');
+        if (!response.ok) throw new Error();
+        const rooms = await response.json();
+        if (!rooms.length) throw new Error();
+        examples = choices = rooms;
+        list.replaceChildren();
+        show();
+      } catch {
+        trigger.textContent = 'Không tải được phòng mẫu · Thử lại';
+      } finally {
+        trigger.disabled = false;
+      }
+    };
+  } else if (!scans.length) {
     trigger.removeAttribute('aria-haspopup');
     trigger.onclick = () => select(example);
   } else {
@@ -34,8 +52,8 @@ export function samplePicker(open) {
         if (selected === room) button.setAttribute('aria-current', 'true');
         const img = document.createElement('img');
         img.alt = '';
-        img.src = room.artifact_urls?.['section.svg'] ??
-          'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(planSvg(example.layout));
+        img.src = (connected ? null : room.artifact_urls?.['section.svg']) ??
+          'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(planSvg(room.layout));
         const title = document.createElement('strong');
         title.textContent = room.name;
         const detail = document.createElement('span');
