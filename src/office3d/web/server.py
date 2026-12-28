@@ -46,10 +46,28 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "thiếu cảnh mẫu"})
         elif path.startswith("/api/kaggle/"):
             self._kaggle_file(path)
+        elif path.startswith("/api/experiments/") and path.endswith("/csv"):
+            self._experiment_csv(path)
         elif "/files/" in path:
             self._send(*self.app.artifact_response(self.path))
         else:
             self._send_json(*self.app.request_json("GET", self.path))
+
+    def _experiment_csv(self, path: str) -> None:
+        exp_id = path[len("/api/experiments/") : -len("/csv")].strip("/")
+        try:
+            csv_text = self.app.experiments.csv(exp_id)
+        except KeyError:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "không tìm thấy phiên thí nghiệm"})
+            return
+        self.send_response(HTTPStatus.OK)
+        payload = csv_text.encode("utf-8")
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="experiment-{exp_id}.csv"')
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _kaggle_file(self, path: str) -> None:
         root = Path(__file__).resolve().parents[3]

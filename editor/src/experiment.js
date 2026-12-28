@@ -1,0 +1,698 @@
+// Phân hệ thí nghiệm A × B trên giao diện cục bộ.
+// Dùng import.meta.glob với đường dẫn tường minh để Vite build được khi module A chưa ghép.
+
+const alignmentModules = typeof import.meta.glob === 'function'
+  ? import.meta.glob('./alignment-controls.js')
+  : {};
+
+export const PAIR_COLORS = {
+  A1B1: '#2563eb',
+  A1B2: '#059669',
+  A2B1: '#d97706',
+  A2B2: '#dc2626',
+};
+
+export const PRESET_LABELS = {
+  P01: 'P01 · Phòng chuẩn 5×4×2,8 m',
+  P02: 'P02 · Xoay 27°',
+  P03: 'P03 · Tịnh tiến (2, −3, 0) m',
+  P04: 'P04 · Nhiễu Gaussian σ 1 cm',
+  P05: 'P05 · 10% ngoại lai',
+  P06: 'P06 · Che 30% một tường',
+};
+
+export const STATUS_LABELS = {
+  ready: 'Sẵn sàng',
+  running: 'Đang chạy',
+  running_a: 'Đang căn góc (A)',
+  running_b: 'Đang ước lượng tường (B)',
+  completed: 'Hoàn tất',
+  not_converged: 'Không hội tụ',
+  failed: 'Lỗi',
+  cancelled: 'Đã hủy',
+};
+
+export const DEFAULT_CONFIG = {
+  version: 1,
+  preset: 'P01',
+  n: 20000,
+  seed: 42,
+  a: 'A1',
+  b: 'B1',
+  step_deg: 1,
+  epsilon_m: 0.001,
+  max_iter: 50,
+};
+
+const CSV_COLUMNS = [
+  'preset',
+  'n',
+  'seed',
+  'a',
+  'b',
+  'angle_error_deg',
+  'width_m',
+  'depth_m',
+  'edge_long_error_pct',
+  'edge_short_error_pct',
+  'max_edge_error_pct',
+  'area_m2',
+  'area_error_pct',
+  'elapsed_ms',
+  'iterations_a',
+  'iterations_b',
+  'iterations',
+  'delta_m',
+  'status',
+];
+
+export function createObserverHub() {
+  const listeners = new Set();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit(event) {
+      for (const listener of [...listeners]) listener(event);
+    },
+    clear() {
+      listeners.clear();
+    },
+    size() {
+      return listeners.size;
+    },
+  };
+}
+
+export function validateConfigJson(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Tệp cấu hình phải là đối tượng JSON.');
+  }
+  if (raw.version !== 1) throw new Error('Chỉ hỗ trợ cấu hình version = 1.');
+  if (!Object.hasOwn(PRESET_LABELS, raw.preset)) {
+    throw new Error('Preset không hợp lệ (chọn P01 đến P06).');
+  }
+  const n = Number(raw.n);
+  if (!Number.isInteger(n) || n < 100 || n > 100000) {
+    throw new Error('Số điểm n phải là số nguyên từ 100 đến 100000.');
+  }
+  const seed = Number(raw.seed);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 2147483647) {
+    throw new Error('Seed phải là số nguyên không âm.');
+  }
+  if (!['A1', 'A2'].includes(raw.a)) throw new Error('Phương pháp A phải là A1 hoặc A2.');
+  if (!['B1', 'B2'].includes(raw.b)) throw new Error('Phương pháp B phải là B1 hoặc B2.');
+  const step_deg = Number(raw.step_deg);
+  if (!Number.isFinite(step_deg) || step_deg < 0.05 || step_deg > 45) {
+    throw new Error('Bước góc phải nằm trong [0.05, 45] độ.');
+  }
+  const epsilon_m = Number(raw.epsilon_m);
+  if (!Number.isFinite(epsilon_m) || epsilon_m <= 0 || epsilon_m > 1) {
+    throw new Error('epsilon_m phải nằm trong (0, 1] mét.');
+  }
+  const max_iter = Number(raw.max_iter);
+  if (!Number.isInteger(max_iter) || max_iter < 1 || max_iter > 500) {
+    throw new Error('max_iter phải là số nguyên từ 1 đến 500.');
+  }
+  return { version: 1, preset: raw.preset, n, seed, a: raw.a, b: raw.b, step_deg, epsilon_m, max_iter };
+}
+
+export function parseConfigJson(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Không đọc được cú pháp JSON cấu hình.');
+  }
+  return validateConfigJson(parsed);
+}
+
+export function adaptExperimentView(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return {
+      id: null,
+      status: 'ready',
+      statusLabel: STATUS_LABELS.ready,
+      stepModeLabel: 'Bước thật (iterator)',
+      records: [],
+      overlayLayers: [],
+      previewXY: [],
+      truth: null,
+      historyA: [],
+      historyB: [],
+      error: null,
+      canStep: false,
+      canExport: false,
+    };
+  }
+  const records = Array.isArray(payload.records) ? payload.records.map((rec) => {
+    const key = `${rec.a}${rec.b}`;
+    return {
+      ...rec,
+      pair: key,
+      color: PAIR_COLORS[key] ?? '#334155',
+      statusLabel: STATUS_LABELS[rec.status] ?? rec.status,
+    };
+  }) : [];
+  const overlayLayers = records
+    .filter((rec) => Array.isArray(rec.bounds_m) && rec.bounds_m.length === 4 &&
+      rec.bounds_m.every(Number.isFinite))
+    .map((rec) => ({
+      pair: rec.pair,
+      color: rec.color,
+      bounds: rec.bounds_m,
+    }));
+  const session = payload.session;
+  const historyA = Array.isArray(session?.history_a) ? session.history_a : [];
+  const historyB = Array.isArray(session?.history_b) ? session.history_b : [];
+  if (payload.mode === 'step' && historyB.length && !overlayLayers.length) {
+    const latest = historyB.at(-1);
+    const key = `${payload.config?.a ?? 'A1'}${payload.config?.b ?? 'B1'}`;
+    if (Array.isArray(latest.bounds_m) && latest.bounds_m.every(Number.isFinite)) {
+      overlayLayers.push({ pair: key, color: PAIR_COLORS[key] ?? '#334155', bounds: latest.bounds_m });
+    }
+  }
+  const status = payload.status ?? 'ready';
+  const stepModeLabel = payload.step_mode === 'live_iterator'
+    ? 'Bước thật (iterator)'
+    : 'Phát lại từ log';
+  return {
+    id: payload.id ?? null,
+    mode: payload.mode ?? 'compare',
+    status,
+    statusLabel: STATUS_LABELS[status] ?? status,
+    stepModeLabel,
+    records,
+    overlayLayers,
+    previewXY: Array.isArray(payload.preview_xy) ? payload.preview_xy : [],
+    truth: payload.truth ?? null,
+    historyA,
+    historyB,
+    error: payload.error ?? null,
+    canStep: payload.mode === 'step' && ['ready', 'running_a', 'running_b'].includes(status),
+    canExport: records.length > 0,
+  };
+}
+
+export function recordsToCsv(records) {
+  const escape = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'number' && !Number.isFinite(val)) return '';
+    const str = String(val);
+    return /[",\n\r]/.test(str) ? `"${str.replaceAll('"', '""')}"` : str;
+  };
+  const lines = [CSV_COLUMNS.join(',')];
+  for (const row of records) {
+    lines.push(CSV_COLUMNS.map((col) => escape(row[col])).join(','));
+  }
+  return lines.join('\n') + '\n';
+}
+
+export function buildOverlaySvg(view) {
+  const W = 720;
+  const H = 460;
+  const pad = 42;
+  const legendW = 164;
+  const plotW = W - pad * 2 - legendW;
+  const plotH = H - pad * 2;
+  const xs = [];
+  const ys = [];
+  for (const [x, y] of view.previewXY ?? []) {
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      xs.push(x);
+      ys.push(y);
+    }
+  }
+  for (const layer of view.overlayLayers ?? []) {
+    xs.push(layer.bounds[0], layer.bounds[1]);
+    ys.push(layer.bounds[2], layer.bounds[3]);
+  }
+  if (!xs.length || !ys.length) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      <rect width="100%" height="100%" fill="#ffffff"/>
+      <text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-family="system-ui,sans-serif" font-size="14">Chưa có dữ liệu đường bao</text>
+    </svg>`;
+  }
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = Math.max(0.5, maxX - minX);
+  const spanY = Math.max(0.5, maxY - minY);
+  const scale = Math.min(plotW / spanX, plotH / spanY) * 0.92;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const originX = pad + plotW / 2;
+  const originY = pad + plotH / 2;
+  const tx = (x) => (originX + (x - cx) * scale).toFixed(2);
+  const ty = (y) => (originY - (y - cy) * scale).toFixed(2);
+
+  const dots = (view.previewXY ?? []).map(([x, y]) =>
+    `<circle cx="${tx(x)}" cy="${ty(y)}" r="1.2" fill="#94a3b8" fill-opacity="0.45"/>`
+  ).join('');
+
+  const rects = (view.overlayLayers ?? []).map((layer, index) => {
+    const [x0, x1, y0, y1] = layer.bounds;
+    const rx = tx(Math.min(x0, x1));
+    const ry = ty(Math.max(y0, y1));
+    const rw = (Math.abs(x1 - x0) * scale).toFixed(2);
+    const rh = (Math.abs(y1 - y0) * scale).toFixed(2);
+    const dash = index % 2 === 1 ? ' stroke-dasharray="7 4"' : '';
+    return `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="none" stroke="${layer.color}" stroke-width="2.4"${dash}/>`;
+  }).join('');
+
+  const legendX = W - legendW + 14;
+  const legendItems = [
+    { label: 'Điểm mẫu (đã căn)', color: '#94a3b8', dot: true },
+    ...(view.overlayLayers ?? []).map((layer) => ({
+      label: `${layer.pair}: ${(layer.bounds[1] - layer.bounds[0]).toFixed(2)}×${(layer.bounds[3] - layer.bounds[2]).toFixed(2)} m`,
+      color: layer.color,
+      dot: false,
+    })),
+  ];
+  const legendSvg = legendItems.map((item, idx) => {
+    const ly = pad + 26 + idx * 24;
+    const mark = item.dot
+      ? `<circle cx="${legendX + 8}" cy="${ly - 4}" r="3.5" fill="${item.color}"/>`
+      : `<line x1="${legendX}" y1="${ly - 4}" x2="${legendX + 16}" y2="${ly - 4}" stroke="${item.color}" stroke-width="2.8"/>`;
+    return `${mark}<text x="${legendX + 24}" y="${ly}" font-family="system-ui,sans-serif" font-size="12" fill="#1e293b">${item.label}</text>`;
+  }).join('');
+
+  const title = view.truth
+    ? `Đáp án: ${Number(view.truth.width_m).toFixed(2)}×${Number(view.truth.depth_m).toFixed(2)} m (${Number(view.truth.area_m2).toFixed(2)} m²)`
+    : 'Đường bao ước lượng chồng lớp';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+    <rect width="100%" height="100%" fill="#ffffff"/>
+    <text x="${pad}" y="24" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="#141c30">${title}</text>
+    <rect x="${pad}" y="${pad}" width="${plotW}" height="${plotH}" fill="#f8fafc" stroke="#e2e6f0" stroke-width="1"/>
+    ${dots}
+    ${rects}
+    <line x1="${W - legendW}" y1="${pad}" x2="${W - legendW}" y2="${H - pad}" stroke="#e2e6f0" stroke-width="1"/>
+    <text x="${legendX}" y="${pad + 4}" font-family="system-ui,sans-serif" font-size="12" font-weight="600" fill="#475569">Chú giải</text>
+    ${legendSvg}
+  </svg>`;
+}
+
+export async function mountAlignmentSelector(root, initial, onChange) {
+  const loader = alignmentModules['./alignment-controls.js'];
+  if (loader) {
+    const mod = await loader();
+    if (typeof mod.mountAlignmentControls === 'function') {
+      return mod.mountAlignmentControls(root, onChange);
+    }
+  }
+  root.replaceChildren();
+  const methodLabel = document.createElement('label');
+  methodLabel.textContent = 'Căn góc (A)';
+  const select = document.createElement('select');
+  select.id = 'exp-a';
+  select.setAttribute('aria-label', 'Thuật toán căn góc A');
+  for (const m of ['A1', 'A2']) {
+    select.add(new Option(m === 'A1' ? 'A1 (Quét lưới)' : 'A2 (Tối ưu)', m));
+  }
+  select.value = initial.a;
+  methodLabel.append(select);
+
+  const stepLabel = document.createElement('label');
+  stepLabel.textContent = 'Bước góc (°)';
+  const stepInput = document.createElement('input');
+  stepInput.id = 'exp-step-deg';
+  stepInput.type = 'number';
+  stepInput.min = '0.05';
+  stepInput.max = '45';
+  stepInput.step = '0.25';
+  stepInput.value = String(initial.step_deg);
+  stepLabel.append(stepInput);
+
+  const notify = () => onChange({ method: select.value, step_deg: Number(stepInput.value) || 1 });
+  select.addEventListener('change', notify);
+  stepInput.addEventListener('input', notify);
+  root.append(methodLabel, stepLabel);
+  notify();
+  return () => {
+    select.removeEventListener('change', notify);
+    stepInput.removeEventListener('input', notify);
+  };
+}
+
+function fmt(val, digits = 2) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  return Number(val).toFixed(digits);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function svgStringToPngBlob(svgText) {
+  const img = new Image();
+  const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 720;
+    canvas.height = img.naturalHeight || 460;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
+  const hub = createObserverHub();
+  const q = (id) => panel.querySelector('#' + id);
+  let capabilities = null;
+  let config = { ...DEFAULT_CONFIG };
+  let activeId = null;
+  let runToken = 0;
+  let abortController = null;
+  let pollTimer = null;
+  let cleanupAlign = null;
+  let currentView = adaptExperimentView(null);
+  let initialized = false;
+  let detachLog = null;
+  const eventLog = [];
+
+  function setStatus(text, isError = false) {
+    const el = q('exp-status');
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.state = isError ? 'error' : 'normal';
+  }
+
+  function appendLog(event) {
+    const timeStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+    let detail = event.type;
+    if (event.subsystem === 'A' && event.step) {
+      detail = `A bước ${event.step.k}: góc ${(event.step.theta_rad * 180 / Math.PI).toFixed(2)}°, cost ${fmt(event.step.cost, 4)}`;
+    } else if (event.subsystem === 'B' && event.step) {
+      const d = event.step.delta_m === null ? '—' : `${fmt(event.step.delta_m, 4)} m`;
+      detail = `B bước ${event.step.k}: Δ ${d}`;
+    } else if (event.message) {
+      detail = event.message;
+    }
+    eventLog.unshift(`${timeStr} [${event.subsystem}] ${detail}`);
+    if (eventLog.length > 24) eventLog.length = 24;
+    const list = q('exp-log');
+    if (list) {
+      list.replaceChildren(...eventLog.map((line) => {
+        const li = document.createElement('li');
+        li.textContent = line;
+        return li;
+      }));
+    }
+  }
+
+  function stopPolling() {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function cancelInFlight() {
+    runToken += 1;
+    stopPolling();
+    abortController?.abort();
+    abortController = null;
+  }
+
+  function render(view) {
+    currentView = view;
+    q('exp-step-mode').textContent = view.stepModeLabel;
+    q('exp-step-next').disabled = !view.canStep;
+    q('exp-export-csv').disabled = !view.canExport;
+    q('exp-export-png').disabled = !view.overlayLayers.length;
+
+    const overlayBox = q('exp-overlay');
+    overlayBox.innerHTML = buildOverlaySvg(view);
+
+    const tbody = q('exp-results-body');
+    tbody.replaceChildren(...view.records.map((rec) => {
+      const tr = document.createElement('tr');
+      const cells = [
+        rec.pair,
+        fmt(rec.angle_error_deg, 2),
+        fmt(rec.edge_long_m, 3),
+        fmt(rec.edge_short_m, 3),
+        fmt(rec.max_edge_error_pct, 2),
+        fmt(rec.area_m2, 3),
+        fmt(rec.area_error_pct, 2),
+        fmt(rec.elapsed_ms, 1),
+        String(rec.iterations ?? '—'),
+        rec.delta_m === null || rec.delta_m === undefined ? '—' : fmt(rec.delta_m, 4),
+        rec.statusLabel,
+      ];
+      cells.forEach((value, idx) => {
+        const td = document.createElement('td');
+        td.textContent = value;
+        if (idx === 0) {
+          td.style.borderLeft = `4px solid ${rec.color}`;
+          td.style.fontWeight = '600';
+        }
+        tr.append(td);
+      });
+      return tr;
+    }));
+
+    q('exp-hist-a').textContent = view.historyA.length
+      ? `A (${view.historyA.length} bước): góc cuối ${fmt(view.historyA.at(-1).theta_rad * 180 / Math.PI, 2)}°, cost ${fmt(view.historyA.at(-1).cost, 4)}`
+      : 'A: chưa có bước';
+    q('exp-hist-b').textContent = view.historyB.length
+      ? `B (${view.historyB.length} bước): Δ cuối ${view.historyB.at(-1).delta_m === null ? '— (B1 một bước)' : fmt(view.historyB.at(-1).delta_m, 4) + ' m'}`
+      : 'B: chưa có bước';
+  }
+
+  function syncFormFromConfig() {
+    q('exp-preset').value = config.preset;
+    q('exp-n').value = String(config.n);
+    q('exp-seed').value = String(config.seed);
+    q('exp-b').value = config.b;
+    q('exp-epsilon').value = String(config.epsilon_m);
+    q('exp-max-iter').value = String(config.max_iter);
+    const aEl = q('exp-a');
+    if (aEl) aEl.value = config.a;
+    const stepEl = q('exp-step-deg');
+    if (stepEl) stepEl.value = String(config.step_deg);
+  }
+
+  function readConfigFromForm() {
+    return validateConfigJson({
+      version: 1,
+      preset: q('exp-preset').value,
+      n: Number(q('exp-n').value),
+      seed: Number(q('exp-seed').value),
+      a: q('exp-a')?.value ?? config.a,
+      b: q('exp-b').value,
+      step_deg: Number(q('exp-step-deg')?.value ?? config.step_deg),
+      epsilon_m: Number(q('exp-epsilon').value),
+      max_iter: Number(q('exp-max-iter').value),
+    });
+  }
+
+  async function apiJson(url, options = {}, token = runToken) {
+    abortController?.abort();
+    const controller = new AbortController();
+    abortController = controller;
+    const response = await fetchImpl(url, { ...options, signal: controller.signal });
+    const data = await response.json().catch(() => {
+      throw new Error('Phản hồi API thí nghiệm không hợp lệ.');
+    });
+    if (token !== runToken) return null;
+    if (!response.ok) throw new Error(data.error || `Lỗi API (${response.status})`);
+    return data;
+  }
+
+  function emitStepProgress(prev, next) {
+    if (next.historyA.length > prev.historyA.length) {
+      hub.emit({ subsystem: 'A', type: 'step', step: next.historyA.at(-1) });
+    }
+    if (next.historyB.length > prev.historyB.length) {
+      hub.emit({ subsystem: 'B', type: 'step', step: next.historyB.at(-1) });
+    }
+  }
+
+  async function pollUntilDone(expId, token) {
+    if (token !== runToken) return;
+    try {
+      const data = await apiJson(`/api/experiments/${encodeURIComponent(expId)}`, {}, token);
+      if (!data || token !== runToken) return;
+      const view = adaptExperimentView(data);
+      emitStepProgress(currentView, view);
+      render(view);
+      setStatus(view.error ? view.error : view.statusLabel, Boolean(view.error));
+      if (view.status === 'running' || view.status === 'running_a' || view.status === 'running_b') {
+        pollTimer = setTimeout(() => pollUntilDone(expId, token), 250);
+      } else {
+        hub.emit({ subsystem: 'session', type: view.status, message: view.statusLabel });
+      }
+    } catch (error) {
+      if (error.name === 'AbortError' || token !== runToken) return;
+      setStatus(error.message, true);
+    }
+  }
+
+  async function start(mode) {
+    cancelInFlight();
+    const token = runToken;
+    let nextCfg;
+    try {
+      nextCfg = readConfigFromForm();
+    } catch (error) {
+      setStatus(error.message, true);
+      return;
+    }
+    config = nextCfg;
+    render(adaptExperimentView(null));
+    setStatus(mode === 'compare' ? 'Đang chạy 4 cặp A1B1 đến A2B2…' : 'Đang khởi tạo phiên từng bước…');
+    hub.emit({ subsystem: 'session', type: 'started', message: `Bắt đầu ${mode} trên ${config.preset}` });
+    try {
+      const data = await apiJson('/api/experiments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, config }),
+      }, token);
+      if (!data || token !== runToken) return;
+      activeId = data.id;
+      const view = adaptExperimentView(data);
+      render(view);
+      setStatus(view.statusLabel);
+      if (mode === 'compare' && view.status === 'running') {
+        pollTimer = setTimeout(() => pollUntilDone(activeId, token), 180);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError' || token !== runToken) return;
+      setStatus(error.message, true);
+      hub.emit({ subsystem: 'session', type: 'failed', message: error.message });
+    }
+  }
+
+  async function stepNext() {
+    if (!activeId) return;
+    const token = runToken;
+    try {
+      const data = await apiJson(`/api/experiments/${encodeURIComponent(activeId)}/step`, {
+        method: 'POST',
+      }, token);
+      if (!data || token !== runToken) return;
+      const view = adaptExperimentView(data);
+      emitStepProgress(currentView, view);
+      render(view);
+      setStatus(view.error ? view.error : view.statusLabel, Boolean(view.error));
+    } catch (error) {
+      if (error.name === 'AbortError' || token !== runToken) return;
+      setStatus(error.message, true);
+    }
+  }
+
+  async function reset() {
+    const idToCancel = activeId;
+    activeId = null;
+    cancelInFlight();
+    render(adaptExperimentView(null));
+    eventLog.length = 0;
+    q('exp-log')?.replaceChildren();
+    setStatus('Đã đặt lại phiên thí nghiệm.');
+    if (idToCancel) {
+      fetchImpl(`/api/experiments/${encodeURIComponent(idToCancel)}/cancel`, { method: 'POST' })
+        .catch(() => {});
+    }
+    hub.emit({ subsystem: 'session', type: 'cancelled', message: 'Đã đặt lại' });
+  }
+
+  async function init() {
+    if (initialized) return capabilities;
+    initialized = true;
+    try {
+      const res = await fetchImpl('/api/experiments/capabilities');
+      if (!res.ok) return null;
+      capabilities = await res.json();
+    } catch {
+      capabilities = null;
+      return null;
+    }
+    if (!capabilities?.available) {
+      setStatus(capabilities?.reason || 'Phân hệ A chưa sẵn sàng trên máy chủ.', true);
+      return capabilities;
+    }
+    detachLog = hub.subscribe(appendLog);
+    cleanupAlign = await mountAlignmentSelector(q('exp-align-root'), config, (state) => {
+      config = { ...config, a: state.method, step_deg: state.step_deg };
+    });
+    q('exp-run-compare').onclick = () => start('compare');
+    q('exp-run-step').onclick = () => start('step');
+    q('exp-step-next').onclick = () => stepNext();
+    q('exp-reset').onclick = () => reset();
+    q('exp-export-csv').onclick = () => {
+      if (!currentView.records.length) return;
+      const csv = recordsToCsv(currentView.records);
+      downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `experiment-${config.preset}.csv`);
+    };
+    q('exp-export-png').onclick = async () => {
+      if (!currentView.overlayLayers.length) return;
+      const blob = await svgStringToPngBlob(buildOverlaySvg(currentView));
+      if (blob) downloadBlob(blob, `experiment-${config.preset}.png`);
+    };
+    q('exp-save-config').onclick = () => {
+      try {
+        const cfg = readConfigFromForm();
+        downloadBlob(
+          new Blob([JSON.stringify(cfg, null, 2) + '\n'], { type: 'application/json' }),
+          `config-${cfg.preset}.json`,
+        );
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    };
+    q('exp-load-config').onclick = () => q('exp-config-file').click();
+    q('exp-config-file').onchange = async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        config = parseConfigJson(await file.text());
+        syncFormFromConfig();
+        setStatus(`Đã nạp cấu hình ${config.preset} (seed ${config.seed}).`);
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    };
+    syncFormFromConfig();
+    render(adaptExperimentView(null));
+    setStatus('Chọn preset P01–P06 để chạy thí nghiệm.');
+    return capabilities;
+  }
+
+  function detach() {
+    cancelInFlight();
+    if (activeId) {
+      const id = activeId;
+      activeId = null;
+      fetchImpl(`/api/experiments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }).catch(() => {});
+    }
+    cleanupAlign?.();
+    cleanupAlign = null;
+    detachLog?.();
+    detachLog = null;
+    hub.clear();
+    initialized = false;
+  }
+
+  return { init, detach, reset, hub, getState: () => ({ activeId, config, view: currentView }) };
+}

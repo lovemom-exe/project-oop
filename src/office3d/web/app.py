@@ -16,6 +16,7 @@ from office3d.layout import PlaneFitLayoutEstimator
 from office3d.pipeline import Pipeline, SceneDir
 from office3d.synth import make_synthetic_room
 from office3d.web import kaggle_batch
+from office3d.web.experiment import ExperimentManager, SubsystemUnavailableError
 from office3d.web.plans import UP_DIRECTIONS, export_cloud, notebook_layout, prepare_scene
 from office3d.web.store import JobStore
 from office3d.web.uploads import (
@@ -67,6 +68,7 @@ class WebApplication:
         static_dir: str | Path | None = None,
         max_upload_bytes: int = MAX_UPLOAD_BYTES,
         kaggle: bool = False,
+        experiment_manager: ExperimentManager | None = None,
     ) -> None:
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -75,6 +77,7 @@ class WebApplication:
         self.static_dir = Path(static_dir or default_static).resolve()
         self.max_upload_bytes = max_upload_bytes
         self.kaggle = kaggle
+        self.experiments = experiment_manager or ExperimentManager()
         self._batch_lock = threading.Lock()
 
     def health(self) -> dict:
@@ -354,12 +357,48 @@ class WebApplication:
                 return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         if method == "GET" and route == "/api/health":
             return HTTPStatus.OK, self.health()
+        if route == "/api/experiments" or route.startswith("/api/experiments/"):
+            return self._experiments_route(method, route, body)
         if method == "GET" and route.startswith(f"{JOBS_ROUTE}/"):
             return self._get_job_route(route[len(JOBS_ROUTE) + 1 :])
         if method == "POST" and route == JOBS_ROUTE:
             up = parse_qs(urlsplit(path).query).get("up", ["z"])[0]
             return self._post_job_route(body, content_type, up)
         return HTTPStatus.NOT_FOUND, {"error": "đường dẫn không tồn tại"}
+
+    def _experiments_route(self, method: str, route: str, body: bytes) -> tuple[int, object]:
+        rest = route[len("/api/experiments") :].lstrip("/")
+        try:
+            if method == "GET" and rest == "capabilities":
+                return HTTPStatus.OK, self.experiments.availability()
+            if method == "POST" and not rest:
+                payload = json.loads(body or b"{}")
+                created = self.experiments.create(payload)
+                json.dumps(created, allow_nan=False)
+                status = HTTPStatus.CREATED if created["mode"] == "step" else HTTPStatus.ACCEPTED
+                return status, created
+            exp_id, _, action = rest.partition("/")
+            if not exp_id:
+                return HTTPStatus.NOT_FOUND, {"error": "đường dẫn thí nghiệm không tồn tại"}
+            if method == "GET" and not action:
+                data = self.experiments.get(exp_id)
+                json.dumps(data, allow_nan=False)
+                return HTTPStatus.OK, data
+            if method == "POST" and action == "step":
+                data = self.experiments.step(exp_id)
+                json.dumps(data, allow_nan=False)
+                return HTTPStatus.OK, data
+            if method == "POST" and action == "cancel":
+                data = self.experiments.cancel(exp_id)
+                json.dumps(data, allow_nan=False)
+                return HTTPStatus.OK, data
+        except SubsystemUnavailableError as exc:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
+        except KeyError:
+            return HTTPStatus.NOT_FOUND, {"error": "không tìm thấy phiên thí nghiệm"}
+        except (ValueError, RuntimeError) as exc:
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+        return HTTPStatus.NOT_FOUND, {"error": "đường dẫn thí nghiệm không tồn tại"}
 
     def _get_job_route(self, rest: str) -> tuple[int, object]:
         job_id, _, suffix = rest.partition("/")

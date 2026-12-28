@@ -17,6 +17,16 @@ const showSheet = createSheet(el('drawing'), () => el('viewport').hidden ? null 
 const markSample = samplePicker(process);
 const scan = el('show-scan');
 const cut = el('cut');
+let experimentCtl, experimentReady = false;
+
+async function ensureExperimentTab() {
+  if (!local || experimentCtl) return;
+  const { createExperimentController } = await import('./experiment.js');
+  experimentCtl = createExperimentController(el('experiment-panel'));
+  const caps = await experimentCtl.init();
+  experimentReady = Boolean(caps?.available);
+  el('view-experiment').hidden = !experimentReady;
+}
 
 el('guide').onclick = () => el('help').showModal();
 el('formats').textContent = local ? 'PLY, JSON hoặc ZIP kết quả' : 'PLY hoặc JSON';
@@ -56,22 +66,37 @@ function screen(state) {
   menu(false);
 }
 
-function setModel(active) {
+function setView(mode) {
   pendingModel = null;
-  el('sheet').hidden = el('zoom-value').hidden = active;
-  el('viewport').hidden = !active;
-  el('view-plan').setAttribute('aria-pressed', String(!active));
-  el('view-model').setAttribute('aria-pressed', String(active));
+  const isPlan = mode === 'plan';
+  const isModel = mode === 'model';
+  const isExp = mode === 'experiment';
+  el('drawing').hidden = !isPlan;
+  el('sheet').hidden = el('zoom-value').hidden = !isPlan;
+  el('viewport').hidden = !isModel;
+  el('experiment-panel').hidden = !isExp;
+  el('scan-controls').hidden = !current?.section || isExp;
+  el('view-plan').setAttribute('aria-pressed', String(isPlan));
+  el('view-model').setAttribute('aria-pressed', String(isModel));
+  el('view-experiment').setAttribute('aria-pressed', String(isExp));
   el('notice').textContent = '';
-  el('cut-control').hidden = !active || !scan.checked;
-  if (active) {
+  el('cut-control').hidden = !isModel || !scan.checked;
+  if (isModel) {
     model.resize();
     model.start();
   } else model?.stop();
 }
 
+function setModel(active) {
+  setView(active ? 'model' : 'plan');
+}
+
 function reset(keepBatch = false) {
   if (busy) return;
+  experimentCtl?.detach();
+  experimentCtl = null;
+  experimentReady = false;
+  el('view-experiment').hidden = true;
   setModel(false);
   model?.clearScan();
   el('scan-controls').hidden = true;
@@ -168,6 +193,7 @@ async function process(files, saved, demo) {
     ].filter(Boolean).join(' · ');
     screen('viewer');
     setModel(false);
+    ensureExperimentTab();
     el('view-plan').focus({ preventScroll: true });
   } catch (error) {
     job?.release?.();
@@ -217,6 +243,9 @@ scan.onchange = () => {
 };
 
 el('view-plan').onclick = () => setModel(false);
+el('view-experiment').onclick = () => {
+  if (experimentReady) setView('experiment');
+};
 el('view-model').onclick = async () => {
   if (!el('viewport').hidden || busy || pendingModel) return;
   const target = current;

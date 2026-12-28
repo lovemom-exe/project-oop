@@ -14,6 +14,7 @@
     <div id="views" role="group" aria-label="Chế độ xem" hidden>
       <button id="view-plan" aria-pressed="true"><i data-icon="layout"></i>2D</button>
       <button id="view-model" aria-pressed="false"><i data-icon="cube"></i>3D</button>
+      <button id="view-experiment" aria-pressed="false" hidden><i data-icon="ruler"></i>Thí nghiệm</button>
     </div>
     <div id="actions" hidden>
       <button id="switch-sample" aria-label="Đổi phòng mẫu" title="Đổi phòng mẫu"
@@ -92,6 +93,95 @@
       </label>
     </div>
     <p id="notice" role="status"></p>
+    <section id="experiment-panel" aria-label="Thí nghiệm A và B" hidden>
+      <div class="exp-head">
+        <div>
+          <h2>So sánh thuật toán căn góc (A) và ước lượng tường (B)</h2>
+          <p class="exp-note">Dữ liệu độc lập theo preset P01–P06, không phải tệp PLY vừa tải.</p>
+        </div>
+        <span id="exp-step-mode" class="exp-mode">Bước thật (iterator)</span>
+      </div>
+      <div class="exp-layout">
+        <div class="exp-controls">
+          <label for="exp-preset">Preset
+            <select id="exp-preset">
+              <option value="P01">P01 (Phòng chuẩn 5×4×2,8 m)</option>
+              <option value="P02">P02 (Xoay 27°)</option>
+              <option value="P03">P03 (Tịnh tiến 2, −3, 0 m)</option>
+              <option value="P04">P04 (Nhiễu Gaussian σ 1 cm)</option>
+              <option value="P05">P05 (10% ngoại lai)</option>
+              <option value="P06">P06 (Che 30% một tường)</option>
+            </select>
+          </label>
+          <div id="exp-align-root" class="exp-align-root"></div>
+          <label for="exp-b">Ước lượng tường (B)
+            <select id="exp-b">
+              <option value="B1">B1 (Histogram)</option>
+              <option value="B2">B2 (Lặp trung vị)</option>
+            </select>
+          </label>
+          <div class="exp-row">
+            <label for="exp-n">Số điểm N
+              <input id="exp-n" type="number" min="100" max="100000" step="1000" value="20000">
+            </label>
+            <label for="exp-seed">Seed
+              <input id="exp-seed" type="number" min="0" max="2147483647" step="1" value="42">
+            </label>
+          </div>
+          <div class="exp-row">
+            <label for="exp-epsilon">epsilon_m
+              <input id="exp-epsilon" type="number" min="0.0001" max="1" step="0.0005" value="0.001">
+            </label>
+            <label for="exp-max-iter">max_iter
+              <input id="exp-max-iter" type="number" min="1" max="500" step="1" value="50">
+            </label>
+          </div>
+          <div class="exp-buttons">
+            <button id="exp-run-compare" class="primary" type="button">So sánh 4 cặp</button>
+            <button id="exp-run-step" type="button">Tạo phiên bước</button>
+            <button id="exp-step-next" type="button" disabled>Bước tiếp</button>
+            <button id="exp-reset" type="button">Đặt lại</button>
+          </div>
+          <div class="exp-buttons exp-secondary">
+            <button id="exp-export-csv" type="button" disabled>Xuất CSV</button>
+            <button id="exp-export-png" type="button" disabled>Xuất PNG</button>
+            <button id="exp-save-config" type="button">Lưu JSON</button>
+            <button id="exp-load-config" type="button">Nạp JSON</button>
+            <input id="exp-config-file" type="file" accept=".json" hidden>
+          </div>
+          <p id="exp-status" class="exp-status" role="status"></p>
+          <div class="exp-progress">
+            <p id="exp-hist-a">A: chưa có bước</p>
+            <p id="exp-hist-b">B: chưa có bước</p>
+          </div>
+          <ul id="exp-log" class="exp-log" aria-label="Nhật ký Observer"></ul>
+        </div>
+        <div class="exp-visual">
+          <div id="exp-overlay" class="exp-overlay" aria-label="Lớp đường bao chồng"></div>
+          <div class="exp-table-wrap">
+            <table class="exp-table">
+              <caption>Kết quả đo thực trên cùng tập điểm</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Cặp</th>
+                  <th scope="col">Góc (°)</th>
+                  <th scope="col">Cạnh dài</th>
+                  <th scope="col">Cạnh ngắn</th>
+                  <th scope="col">Sai cạnh (%)</th>
+                  <th scope="col">Diện tích</th>
+                  <th scope="col">Sai DT (%)</th>
+                  <th scope="col">Thời gian (ms)</th>
+                  <th scope="col">Vòng</th>
+                  <th scope="col">Δ B (m)</th>
+                  <th scope="col">Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody id="exp-results-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <dialog id="samples" aria-labelledby="samples-title">

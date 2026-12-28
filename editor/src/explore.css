@@ -355,3 +355,167 @@ body:has(#viewer:not([hidden])) header {
   #processor i { display: none }
   #formats { max-width: 235px; line-height: 1.6 }
 }
+
+#experiment-panel {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: #f9faff;
+  padding: 20px clamp(16px, 3vw, 32px) 32px;
+}
+.exp-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.exp-head h2 { font-size: 20px; line-height: 1.25; font-weight: 650; color: #141c30 }
+.exp-note { font-size: 14px; line-height: 1.5; color: var(--muted); margin-top: 4px }
+.exp-mode {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--blue);
+  padding: 4px 10px;
+  border: 1px solid #c7d6fb;
+  border-radius: 6px;
+  background: #eef3ff;
+}
+.exp-layout {
+  display: grid;
+  grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 18px;
+  align-items: start;
+}
+.exp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.exp-controls label, .exp-align-root label {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  font-size: 13px;
+  color: #334155;
+}
+.exp-align-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.exp-controls select, .exp-controls input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #141c30;
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.exp-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.exp-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.exp-buttons button {
+  border: 1px solid var(--line);
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.exp-buttons button.primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+.exp-buttons button:disabled { opacity: 0.45; cursor: not-allowed }
+.exp-secondary button { background: transparent }
+.exp-status {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #1e293b;
+  padding-top: 6px;
+}
+.exp-status[data-state="error"] { color: #b91c1c }
+.exp-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.exp-log {
+  margin: 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+.exp-visual {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.exp-overlay {
+  border: 1px solid var(--line);
+  background: #ffffff;
+  overflow: hidden;
+}
+.exp-overlay svg { display: block; width: 100%; height: auto }
+.exp-table-wrap { overflow-x: auto; border-top: 1px solid var(--line) }
+.exp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  background: #ffffff;
+}
+.exp-table caption {
+  text-align: left;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 10px 0 8px;
+  color: #141c30;
+}
+.exp-table th, .exp-table td {
+  padding: 8px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.exp-table th:first-child, .exp-table td:first-child,
+.exp-table th:last-child, .exp-table td:last-child { text-align: left }
+@media (max-width: 920px) {
+  .exp-layout { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 580px) {
+  body:has(#view-experiment:not([hidden])) #views { left: 50%; max-width: calc(100% - 140px) }
+  .exp-row { grid-template-columns: minmax(0, 1fr) }
+}
