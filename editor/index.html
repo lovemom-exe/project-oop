@@ -144,10 +144,10 @@
             </label>
           </div>
           <div class="exp-row">
-            <label for="exp-epsilon">epsilon_m
+            <label for="exp-epsilon">Ngưỡng ε (m)
               <input id="exp-epsilon" type="number" min="0" max="1" step="any" value="0.001">
             </label>
-            <label for="exp-max-iter">max_iter
+            <label for="exp-max-iter">Số vòng tối đa
               <input id="exp-max-iter" type="number" min="1" max="500" step="1" value="50">
             </label>
           </div>
@@ -156,6 +156,16 @@
             <button id="exp-run-step" type="button">Tạo phiên bước</button>
             <button id="exp-step-next" type="button" disabled>Bước tiếp</button>
             <button id="exp-reset" type="button">Đặt lại</button>
+          </div>
+          <div class="exp-playback">
+            <button id="exp-play" type="button" class="primary">Chạy tự động</button>
+            <label for="exp-speed">Tốc độ</label>
+            <select id="exp-speed" aria-label="Tốc độ chạy tự động">
+              <option value="1000">0,5×</option>
+              <option value="500" selected>1×</option>
+              <option value="250">2×</option>
+              <option value="125">4×</option>
+            </select>
           </div>
           <div class="exp-buttons exp-secondary">
             <button id="exp-export-csv" type="button" disabled>Xuất CSV</button>

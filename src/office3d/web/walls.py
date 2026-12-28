@@ -11,6 +11,8 @@ from collections.abc import Iterator
 
 import numpy as np
 
+from office3d.web.errors import WallError
+
 MIN_POINTS = 20
 MIN_WALL_POINTS = 16
 MIN_ROOM_SPAN_M = 0.25
@@ -25,14 +27,14 @@ EDGE_NAMES = ("xmin", "xmax", "ymin", "ymax")
 
 def _validate_params(epsilon_m: float, max_iter: int) -> tuple[float, int]:
     if isinstance(epsilon_m, bool) or not isinstance(epsilon_m, (int, float)):
-        raise ValueError("epsilon_m phải là số thực hữu hạn dương.")
+        raise WallError("epsilon_m phải là số thực hữu hạn dương.")
     eps = float(epsilon_m)
     if not np.isfinite(eps) or eps <= 0.0 or eps > 1.0:
-        raise ValueError("epsilon_m phải nằm trong khoảng (0, 1] mét.")
+        raise WallError("epsilon_m phải nằm trong khoảng (0, 1] mét.")
     if isinstance(max_iter, bool) or not isinstance(max_iter, int):
-        raise ValueError("max_iter phải là số nguyên dương.")
+        raise WallError("max_iter phải là số nguyên dương.")
     if max_iter < 1 or max_iter > MAX_ALLOWED_ITER:
-        raise ValueError(f"max_iter phải nằm trong khoảng [1, {MAX_ALLOWED_ITER}].")
+        raise WallError(f"max_iter phải nằm trong khoảng [1, {MAX_ALLOWED_ITER}].")
     return eps, max_iter
 
 
@@ -41,23 +43,23 @@ def _validate_points(aligned_points: np.ndarray) -> np.ndarray:
     try:
         arr = np.array(aligned_points, dtype=np.float64, copy=True)
     except (TypeError, ValueError) as exc:
-        raise ValueError("Đám mây điểm không hợp lệ, cần mảng số thực (N, 3).") from exc
+        raise WallError("Đám mây điểm không hợp lệ, cần mảng số thực (N, 3).") from exc
     if arr.ndim != 2 or arr.shape[1] != 3:
-        raise ValueError(f"Cần mảng (N, 3), nhận được hình dạng {arr.shape}.")
+        raise WallError(f"Cần mảng (N, 3), nhận được hình dạng {arr.shape}.")
     if len(arr) < MIN_POINTS:
-        raise ValueError(f"Đám mây điểm quá ít ({len(arr)} < {MIN_POINTS}).")
+        raise WallError(f"Đám mây điểm quá ít ({len(arr)} < {MIN_POINTS}).")
     if not np.isfinite(arr).all():
-        raise ValueError("Đám mây điểm chứa giá trị NaN hoặc vô hạn.")
+        raise WallError("Đám mây điểm chứa giá trị NaN hoặc vô hạn.")
     if float(np.max(np.abs(arr))) > MAX_COORD_M:
-        raise ValueError("Kích thước toạ độ vượt phạm vi hợp lý của văn phòng.")
+        raise WallError("Kích thước toạ độ vượt phạm vi hợp lý của văn phòng.")
     lo, hi = np.percentile(arr, [1.0, 99.0], axis=0)
     if float(np.max(hi - lo)) > MAX_SPAN_M:
-        raise ValueError("Kích thước phòng vượt phạm vi hợp lý.")
+        raise WallError("Kích thước phòng vượt phạm vi hợp lý.")
     span = arr.max(axis=0) - arr.min(axis=0)
     if span[2] < MIN_ROOM_HEIGHT_M:
-        raise ValueError("Phòng phẳng hoàn toàn hoặc thiếu chiều cao tối thiểu.")
+        raise WallError("Phòng phẳng hoàn toàn hoặc thiếu chiều cao tối thiểu.")
     if span[0] < MIN_ROOM_SPAN_M or span[1] < MIN_ROOM_SPAN_M:
-        raise ValueError("Đám mây điểm thẳng hàng hoặc suy biến trên mặt phẳng XY.")
+        raise WallError("Đám mây điểm thẳng hàng hoặc suy biến trên mặt phẳng XY.")
     return arr
 
 
@@ -83,7 +85,7 @@ def _find_floor_ceiling_z(z: np.ndarray) -> tuple[float, float]:
                 return floor_z, ceil_z
     floor_z, ceil_z = (float(v) for v in np.percentile(z, [5.0, 95.0]))
     if ceil_z - floor_z < MIN_ROOM_HEIGHT_M:
-        raise ValueError("Phòng phẳng hoàn toàn hoặc không tách được sàn và trần.")
+        raise WallError("Phòng phẳng hoàn toàn hoặc không tách được sàn và trần.")
     return floor_z, ceil_z
 
 
@@ -93,26 +95,26 @@ def _extract_wall_xy(points: np.ndarray) -> np.ndarray:
     floor_z, ceil_z = _find_floor_ceiling_z(z)
     height = ceil_z - floor_z
     if height < MIN_ROOM_HEIGHT_M or height > MAX_ROOM_HEIGHT_M:
-        raise ValueError(f"Chiều cao phòng không hợp lý ({height:.2f} m).")
+        raise WallError(f"Chiều cao phòng không hợp lý ({height:.2f} m).")
     margin = min(0.25, 0.15 * height)
     wall = points[(z > floor_z + margin) & (z < ceil_z - margin), :2]
     if len(wall) < MIN_WALL_POINTS:
-        raise ValueError("Không đủ điểm ở lát giữa của tường để ước lượng.")
+        raise WallError("Không đủ điểm ở lát giữa của tường để ước lượng.")
     span_xy = wall.max(axis=0) - wall.min(axis=0)
     if span_xy[0] < MIN_ROOM_SPAN_M or span_xy[1] < MIN_ROOM_SPAN_M:
-        raise ValueError("Lát điểm tường thẳng hàng hoặc suy biến.")
+        raise WallError("Lát điểm tường thẳng hàng hoặc suy biến.")
     return np.ascontiguousarray(wall, dtype=np.float64)
 
 
 def _validate_bounds(bounds: np.ndarray) -> None:
     if not np.isfinite(bounds).all():
-        raise ValueError("Đường bao ước lượng chứa giá trị không hữu hạn.")
+        raise WallError("Đường bao ước lượng chứa giá trị không hữu hạn.")
     width = float(bounds[1] - bounds[0])
     depth = float(bounds[3] - bounds[2])
     if width < MIN_ROOM_SPAN_M or depth < MIN_ROOM_SPAN_M:
-        raise ValueError("Phòng suy biến: kích thước đường bao quá nhỏ.")
+        raise WallError("Phòng suy biến: kích thước đường bao quá nhỏ.")
     if width > MAX_SPAN_M or depth > MAX_SPAN_M:
-        raise ValueError("Phòng suy biến: kích thước đường bao quá lớn.")
+        raise WallError("Phòng suy biến: kích thước đường bao quá lớn.")
 
 
 class WallEstimator(ABC):
@@ -133,7 +135,7 @@ class WallEstimator(ABC):
         for step in self.steps(aligned_points):
             last = step
         if last is None:
-            raise ValueError("Bộ ước lượng không tạo ra bước kết quả nào.")
+            raise WallError("Bộ ước lượng không tạo ra bước kết quả nào.")
         return last
 
 
@@ -179,7 +181,7 @@ class HistogramWallEstimator(WallEstimator):
     def _axis_bounds(self, values: np.ndarray, axis_name: str) -> tuple[float, float]:
         lo, hi = (float(v) for v in np.percentile(values, [1.0, 99.0]))
         if not np.isfinite(lo) or not np.isfinite(hi) or hi - lo < MIN_ROOM_SPAN_M:
-            raise ValueError(f"Dữ liệu trục {axis_name} suy biến.")
+            raise WallError(f"Dữ liệu trục {axis_name} suy biến.")
         pad = 0.06
         step = max(0.025, (hi - lo) / 800.0)
         edges = np.arange(lo - pad, hi + pad + step, step)
@@ -187,12 +189,12 @@ class HistogramWallEstimator(WallEstimator):
         smooth = np.convolve(counts.astype(np.float64), np.array([0.25, 0.5, 0.25]), mode="same")
         peak_max = float(smooth.max())
         if peak_max <= 0:
-            raise ValueError(f"Histogram trục {axis_name} rỗng.")
+            raise WallError(f"Histogram trục {axis_name} rỗng.")
         min_height = max(3.0, 0.15 * peak_max)
         candidates = [idx for idx in self._local_peaks(smooth) if smooth[idx] >= min_height]
         candidates.sort(key=lambda idx: smooth[idx], reverse=True)
         if len(candidates) < 2:
-            raise ValueError(f"Thiếu cạnh tường đối diện trên trục {axis_name}.")
+            raise WallError(f"Thiếu cạnh tường đối diện trên trục {axis_name}.")
         centers = (edges[:-1] + edges[1:]) / 2.0
         first = candidates[0]
         second = next(
@@ -200,15 +202,15 @@ class HistogramWallEstimator(WallEstimator):
             None,
         )
         if second is None:
-            raise ValueError(f"Thiếu cạnh tường đối diện trên trục {axis_name}.")
+            raise WallError(f"Thiếu cạnh tường đối diện trên trục {axis_name}.")
         c_low, c_high = sorted((float(centers[first]), float(centers[second])))
         min_support = max(3, int(0.015 * len(values)))
         r_low, s_low = self._refine_median(values, c_low, (max(0.06, step * 2.0), 0.045))
         r_high, s_high = self._refine_median(values, c_high, (max(0.06, step * 2.0), 0.045))
         if s_low < min_support or s_high < min_support:
-            raise ValueError(f"Thiếu điểm hỗ trợ cho cạnh tường trên trục {axis_name}.")
+            raise WallError(f"Thiếu điểm hỗ trợ cho cạnh tường trên trục {axis_name}.")
         if r_high - r_low < MIN_ROOM_SPAN_M:
-            raise ValueError(f"Hai tường đối diện trên trục {axis_name} quá gần nhau.")
+            raise WallError(f"Hai tường đối diện trên trục {axis_name} quá gần nhau.")
         return r_low, r_high
 
     def steps(self, aligned_points: np.ndarray) -> Iterator[dict]:
@@ -242,7 +244,7 @@ class IterativeWallEstimator(WallEstimator):
     ) -> None:
         super().__init__(epsilon_m=epsilon_m, max_iter=max_iter)
         if not np.isfinite(init_percentile) or not (0.0 < init_percentile < 25.0):
-            raise ValueError("init_percentile phải nằm trong khoảng (0, 25).")
+            raise WallError("init_percentile phải nằm trong khoảng (0, 25).")
         self.init_percentile = float(init_percentile)
 
     def steps(self, aligned_points: np.ndarray) -> Iterator[dict]:
@@ -271,16 +273,14 @@ class IterativeWallEstimator(WallEstimator):
                 mask = labels == edge_idx
                 vals = wx[mask] if edge_idx < 2 else wy[mask]
                 if len(vals) < min_edge_points:
-                    raise ValueError(
-                        f"Thiếu cạnh tường ({EDGE_NAMES[edge_idx]}) khi lặp ước lượng."
-                    )
+                    raise WallError(f"Thiếu cạnh tường ({EDGE_NAMES[edge_idx]}) khi lặp ước lượng.")
                 med = float(np.median(vals))
                 mad = float(np.median(np.abs(vals - med)))
                 sigma = 1.4826 * mad
                 gate = max(0.05, min(0.25, 3.0 * sigma))
                 inliers = vals[np.abs(vals - med) <= gate]
                 if len(inliers) < min_edge_points:
-                    raise ValueError(f"Thiếu điểm nội lai cho cạnh tường ({EDGE_NAMES[edge_idx]}).")
+                    raise WallError(f"Thiếu điểm nội lai cho cạnh tường ({EDGE_NAMES[edge_idx]}).")
                 new_bounds[edge_idx] = float(np.median(inliers))
             _validate_bounds(new_bounds)
             delta_m = float(np.max(np.abs(new_bounds - bounds)))
@@ -306,6 +306,6 @@ def make_wall_estimator(
         return HistogramWallEstimator(epsilon_m=epsilon_m, max_iter=max_iter)
     if method == "B2":
         return IterativeWallEstimator(epsilon_m=epsilon_m, max_iter=max_iter)
-    raise ValueError(
+    raise WallError(
         f"Phương pháp ước lượng tường không hợp lệ: {method!r}. Chỉ nhận 'B1' hoặc 'B2'."
     )

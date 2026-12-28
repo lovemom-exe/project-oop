@@ -2315,3 +2315,291 @@ def test_private_multipart_chunks(tmp_path):
     assert part("first", 3) == b"abcabc"
     with pytest.raises(ValueError):
         part("first", 3)
+
+
+class TestAAAAlignment:
+    """Chín phép thử A độc lập với việc ước lượng tường của B."""
+
+    def test_a01_negative_orientation(self):
+        # Arrange
+        import math
+
+        from office3d.web.alignment import normalize_theta_rad
+
+        theta = math.radians(-15)
+        # Act
+        actual = normalize_theta_rad(theta)
+        # Assert
+        assert actual == pytest.approx(math.radians(75), abs=1e-12)
+
+    def test_a02_seam(self):
+        # Arrange
+        import math
+
+        from office3d.web.alignment import angle_error_deg
+
+        estimate = math.radians(89.75)
+        # Act
+        error = angle_error_deg(estimate, 0.25)
+        # Assert
+        assert error == pytest.approx(0.5, abs=1e-10)
+
+    def test_a03_inverse_box_rotation(self):
+        # Arrange
+        import math
+
+        import numpy as np
+
+        from office3d.web.alignment import CoarseToFineBoxAligner
+
+        corners = np.array([[0, 0], [4, 3], [-2.4, 3.2], [1.6, 6.2]])
+        # Act
+        area = CoarseToFineBoxAligner()._rotated_box_area(corners, math.atan2(3, 4))
+        # Assert
+        assert area == pytest.approx(20, abs=1e-10)
+
+    def test_a04_trim_boundary(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.alignment import CoarseToFineBoxAligner
+
+        solver = CoarseToFineBoxAligner()
+        xy = np.array([[0, 0], [5, 4]] * 24 + [[10, 0], [5, 4]])
+        # Act
+        raw = solver._rotated_box_area(xy[:49], 0)
+        trimmed = solver._rotated_box_area(xy, 0)
+        # Assert
+        assert (raw, trimmed) == pytest.approx((40, 20.4), abs=1e-9)
+
+    def test_a05_perfect_wall_support(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.alignment import WallPairVotingAligner
+
+        xy = np.tile([[0.0, 0.0], [5.0, 0.0], [0.0, 4.0], [5.0, 4.0]], (50, 1))
+        # Act
+        support, cost = WallPairVotingAligner()._wall_support_cost(xy, 0)
+        # Assert
+        assert (support, cost) == pytest.approx((1, 0), abs=1e-10)
+
+    def test_a06_support_penalty(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.alignment import WallPairVotingAligner
+
+        corners = np.tile([[0.0, 0.0], [5.0, 0.0], [0.0, 4.0], [5.0, 4.0]], (50, 1))
+        xy = np.vstack([corners, [[2.5, 2.0]] * 50])
+        # Act
+        result = WallPairVotingAligner()._wall_support_cost(xy, 0)
+        # Assert
+        assert result == pytest.approx((0.8, 0.2), abs=1e-10)
+
+    def test_a07_nonfinite_angle(self):
+        # Arrange
+        from office3d.web.alignment import AlignmentConfigError, normalize_theta_rad
+
+        theta = float("nan")
+        # Act
+        with pytest.raises(AlignmentConfigError) as error:
+            normalize_theta_rad(theta)
+        # Assert
+        assert "theta_rad" in str(error.value)
+
+    def test_a08_periodic_grid(self):
+        # Arrange
+        import math
+
+        from office3d.web.alignment import CoarseToFineBoxAligner
+
+        solver = CoarseToFineBoxAligner(step_deg=45)
+        points = _make_rect_room_5x4()
+        # Act
+        steps = list(solver.steps(points))
+        # Assert
+        assert all(0 <= step["theta_rad"] < math.pi / 2 for step in steps)
+        assert steps[-1]["theta_rad"] == pytest.approx(0, abs=1e-10)
+
+    def test_a09_min_pair_trials(self):
+        # Arrange
+        from office3d.web.alignment import AlignmentConfigError, WallPairVotingAligner
+
+        limit = 64
+        # Act
+        valid = WallPairVotingAligner(max_pair_trials=limit)
+        with pytest.raises(AlignmentConfigError) as error:
+            WallPairVotingAligner(max_pair_trials=limit - 1)
+        # Assert
+        assert valid.max_pair_trials == limit
+        assert "A2" in str(error.value)
+
+
+class TestAAAWalls:
+    """Chín phép thử B không cần thực thi A."""
+
+    def test_b01_refine_two_bands(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.walls import HistogramWallEstimator
+
+        x = np.array([1.0, 1.01, 1.02, 1.08, 3.0])
+        # Act
+        center, n = HistogramWallEstimator._refine_median(x, 1.0, (0.1, 0.03))
+        # Assert
+        assert n == 3
+        assert center == pytest.approx(1.01, abs=1e-10)
+
+    def test_b02_insufficient_support(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.walls import HistogramWallEstimator
+
+        x = np.array([1.01, 1.02, 2.0])
+        # Act
+        center, n = HistogramWallEstimator._refine_median(x, 1.0, (0.04,))
+        # Assert
+        assert n == 0
+        assert center == pytest.approx(1, abs=1e-12)
+
+    def test_b03_shifted_histogram(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.walls import HistogramWallEstimator
+
+        x = np.repeat([-3.5, 1.5], [150, 100])
+        # Act
+        bounds = HistogramWallEstimator()._axis_bounds(x, "X")
+        # Assert
+        assert bounds == pytest.approx((-3.5, 1.5), abs=1e-10)
+
+    def test_b04_single_peak(self):
+        # Arrange
+        import numpy as np
+
+        from office3d.web.errors import WallError
+        from office3d.web.walls import HistogramWallEstimator
+
+        x = np.ones(100)
+        # Act
+        with pytest.raises(WallError) as error:
+            HistogramWallEstimator()._axis_bounds(x, "Y")
+        # Assert
+        assert "Y" in str(error.value)
+
+    def test_b05_zero_mad(self):
+        # Arrange
+        from office3d.web.walls import IterativeWallEstimator
+
+        points = _make_rect_room_5x4()
+        # Act
+        last = IterativeWallEstimator().estimate(points)
+        # Assert
+        assert last["converged"]
+        assert last["bounds_m"] == pytest.approx([0, 5, 0, 4], abs=1e-9)
+        assert last["delta_m"] == pytest.approx(0, abs=1e-9)
+
+    def test_b06_non_square_translated(self):
+        # Arrange
+        from office3d.web.walls import IterativeWallEstimator
+
+        points = _make_rect_room_5x4(width=3.2, depth=6.4) + [-2, 3, 0]
+        # Act
+        last = IterativeWallEstimator().estimate(points)
+        # Assert
+        assert last["bounds_m"] == pytest.approx([-2, 1.2, 3, 9.4], abs=1e-8)
+
+    def test_b07_percentile_limit(self):
+        # Arrange
+        from office3d.web.errors import WallError
+        from office3d.web.walls import IterativeWallEstimator
+
+        limit = 25.0
+        # Act
+        with pytest.raises(WallError) as error:
+            IterativeWallEstimator(init_percentile=limit)
+        # Assert
+        assert "init_percentile" in str(error.value)
+
+    def test_b08_area_bias(self):
+        # Arrange
+        from office3d.web.experiment import RoomAreaMetric
+
+        sample = {"bounds_m": [2, 7.5, -1, 3], "theta_rad": 0.0}
+        # Act
+        out = RoomAreaMetric().compute(sample, {"area_m2": 20, "rotation_deg": 0})
+        # Assert
+        assert out["area_m2"] == pytest.approx(22, abs=1e-10)
+        assert out["area_error_pct"] == pytest.approx(10, abs=1e-10)
+
+    def test_b09_swapped_edges(self):
+        # Arrange
+        from office3d.web.experiment import EdgeErrorMetric
+
+        sample = {"bounds_m": [0, 4.04, 0, 5.0]}
+        # Act
+        out = EdgeErrorMetric().compute(sample, {"width_m": 5, "depth_m": 4})
+        # Assert
+        assert out["edge_long_error_pct"] == pytest.approx(0, abs=1e-10)
+        assert out["max_edge_error_pct"] == pytest.approx(1, abs=1e-10)
+
+
+class TestAAACross:
+    """Kiểm tra điểm nối với đối tượng thay thế, không dùng HTTP."""
+
+    def test_a10_rotated_cloud_to_stub(self):
+        # Arrange
+        from office3d.web.alignment import make_aligner
+
+        points, _ = _stub_case_provider(27)("P02", n=8000, seed=42)
+        aligner = make_aligner("A1", step_deg=1, seed=42)
+        stub = _StubWallEstimatorB1()
+        # Act
+        result = _run_ab_contract_harness(points, aligner, stub)
+        # Assert
+        assert result["sides_m"] == pytest.approx([4, 5], abs=0.04)
+        assert result["area_m2"] == pytest.approx(20, abs=0.4)
+
+    def test_a11_voting_to_spy(self):
+        # Arrange
+        from office3d.web.alignment import make_aligner
+
+        points, _ = _stub_case_provider(32)("P02", n=6000, seed=7)
+        aligner = make_aligner("A2", step_deg=1, seed=7)
+        spy = _SpyIterativeWallEstimatorB2()
+        # Act
+        result = _run_ab_contract_harness(points, aligner, spy)
+        # Assert
+        assert spy.received_shapes == [(6000, 3)]
+        assert result["area_m2"] == pytest.approx(20, abs=0.4)
+
+    def test_b10_histogram_after_stub(self):
+        # Arrange
+        from office3d.web.experiment import _align_points
+        from office3d.web.walls import HistogramWallEstimator
+
+        points, _ = _stub_case_provider(33)("P02", n=5000, seed=12)
+        stub = _StubAligner("A1", seed=12, step_deg=1, truth_deg=33)
+        # Act
+        theta = list(stub.steps(points))[-1]["theta_rad"]
+        result = HistogramWallEstimator().estimate(_align_points(points, theta))
+        # Assert
+        assert result["bounds_m"] == pytest.approx([0, 5, 0, 4], abs=1e-8)
+
+    def test_b11_iterative_after_biased_stub(self):
+        # Arrange
+        from office3d.web.experiment import _align_points
+        from office3d.web.walls import IterativeWallEstimator
+
+        points, _ = _stub_case_provider(12)("P02", n=8000, seed=5)
+        stub = _StubAligner("A2", seed=5, step_deg=1, truth_deg=12)
+        # Act
+        theta = list(stub.steps(points))[-1]["theta_rad"]
+        result = IterativeWallEstimator().estimate(_align_points(points, theta))
+        # Assert
+        assert result["converged"]
+        assert result["bounds_m"] == pytest.approx([0, 5, 0, 4], abs=0.015)

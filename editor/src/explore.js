@@ -87,6 +87,7 @@ function setView(mode) {
   const isPlan = mode === 'plan';
   const isModel = mode === 'model';
   const isExp = mode === 'experiment';
+  if (!isExp) experimentCtl?.pause();
   el('drawing').hidden = !isPlan;
   el('sheet').hidden = el('zoom-value').hidden = !isPlan;
   el('viewport').hidden = !isModel;

@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from office3d.core import rotation_z
+from office3d.web.errors import ExperimentError
 
 HALF_PI = math.pi / 2.0
 MIN_TOTAL_POINTS = 16
@@ -29,7 +30,7 @@ MAX_HORIZONTAL_SPAN_M = 250.0
 MIN_ORTHOGONAL_SPREAD_M = 0.25
 
 
-class AlignmentError(ValueError):
+class AlignmentError(ExperimentError):
     """Lỗi miền cơ sở của phân hệ căn trục phòng A."""
 
 

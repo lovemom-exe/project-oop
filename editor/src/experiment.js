@@ -1,3 +1,4 @@
+import { createPlayback } from './playback.js';
 // Phân hệ thí nghiệm A × B trên giao diện cục bộ.
 import { mountAlignmentControls } from './alignment-controls.js';
 
@@ -283,6 +284,29 @@ export function buildOverlaySvg(view) {
   const tx = (x) => (originX + (x - cx) * scale).toFixed(2);
   const ty = (y) => (originY - (y - cy) * scale).toFixed(2);
 
+  // Cùng phép chiếu và cùng thang mét cho lưới, điểm và đường bao.
+  const grid = [];
+  const spacing = 10 ** Math.floor(Math.log10(55 / scale));
+  const interval = [1, 2, 5, 10].map(n => n * spacing).find(n => n * scale >= 55);
+  const digits = Math.max(0, -Math.floor(Math.log10(interval)));
+  const right = pad + plotW;
+  const bottom = pad + plotH;
+  for (const axis of ['x', 'y']) {
+    const isX = axis === 'x';
+    const center = isX ? cx : cy;
+    const half = (isX ? plotW : plotH) / (2 * scale);
+    const start = Math.ceil((center - half) / interval);
+    const end = Math.floor((center + half) / interval);
+    for (let tick = 0; tick < 20 && start + tick <= end; tick++) {
+      const k = start + tick;
+      const v = k * interval;
+      const line = isX ? `M${tx(v)} ${pad}V${bottom}` : `M${pad} ${ty(v)}H${right}`;
+      const x = isX ? tx(v) : pad - 7;
+      const y = isX ? bottom + 17 : Number(ty(v)) + 4;
+      grid.push(`<path d="${line}" stroke="${k ? '#dce4ef' : '#94a3b8'}"/>`,
+        `<text x="${x}" y="${y}" text-anchor="${isX ? 'middle' : 'end'}">${v.toFixed(digits)}</text>`);
+    }
+  }
   const dots = (view.previewXY ?? []).map(([x, y]) =>
     `<circle cx="${tx(x)}" cy="${ty(y)}" r="1.2" fill="#94a3b8" fill-opacity="0.45"/>`
   ).join('');
@@ -328,6 +352,11 @@ export function buildOverlaySvg(view) {
     <rect width="100%" height="100%" fill="#ffffff"/>
     <text x="${pad}" y="24" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="#141c30">${title}</text>
     <rect x="${pad}" y="${pad}" width="${plotW}" height="${plotH}" fill="#f8fafc" stroke="#e2e6f0" stroke-width="1"/>
+    <g font-family="system-ui,sans-serif" fill="#475569" font-size="12">
+      ${grid.join('')}
+      <text x="${originX}" y="${H - 6}" text-anchor="middle">X (m)</text>
+      <text x="5" y="${pad - 8}">Y (m)</text>
+    </g>
     ${dots}
     ${rects}
     <line x1="${W - legendW}" y1="${pad}" x2="${W - legendW}" y2="${H - pad}" stroke="#e2e6f0" stroke-width="1"/>
@@ -401,6 +430,33 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   let loadId = 0;
   let detachLog = null;
   const eventLog = [];
+  const playButton = q('exp-play');
+  const speed = q('exp-speed');
+  const playback = createPlayback(stepNext, () => Number(speed.value), refreshControls);
+  let creating = false;
+
+  function refreshControls(running = playback.running) {
+    q('exp-step-next').disabled = stepping || running || !currentView.canStep;
+    if (!playButton) return;
+    playButton.disabled = creating || (stepping && !running);
+    playButton.textContent = running ? 'Tạm dừng'
+      : currentView.canStep ? 'Tiếp tục' : 'Chạy tự động';
+    playButton.ariaPressed = String(running);
+  }
+
+  function pause() {
+    if (!playback.running) return;
+    playback.pause();
+    setStatus(stepping ? 'Đang hoàn tất bước hiện tại…' : 'Đã tạm dừng.');
+  }
+
+  async function togglePlayback() {
+    if (playback.running) return pause();
+    if (stepping || creating) return;
+    if (!currentView.canStep) return start('step', true);
+    playback.play();
+    setStatus('Đang chạy tự động…');
+  }
 
   function setStatus(text, isError = false) {
     const el = q('exp-status');
@@ -449,14 +505,14 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
   function cancelIfActive(id, status) {
     if (!id || TERMINAL_STATUSES.has(status)) return;
     fetchImpl(`/api/experiments/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-      .catch(() => {});
+      .catch(() => console.warn('Không xác nhận được việc hủy phiên thí nghiệm.'));
   }
 
   function render(view) {
     currentView = view;
     if (activeId && view.id === activeId) activeStatus = view.status;
     q('exp-step-mode').textContent = view.stepModeLabel;
-    q('exp-step-next').disabled = stepping || !view.canStep;
+    refreshControls();
     q('exp-export-csv').disabled = !view.canExport;
     q('exp-export-png').disabled = !view.overlayLayers.length;
 
@@ -579,7 +635,7 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     }
   }
 
-  async function start(mode) {
+  async function start(mode, autoplay = false) {
     let nextCfg;
     try {
       nextCfg = readConfigFromForm();
@@ -590,6 +646,8 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     clearSession();
     const token = runToken;
     config = nextCfg;
+    creating = true;
+    refreshControls();
     setStatus(mode === 'compare' ? 'Đang chạy 4 cặp A1B1 đến A2B2…' : 'Đang khởi tạo phiên từng bước…');
     hub.emit({ subsystem: 'session', type: 'started', message: `Bắt đầu ${mode} trên ${config.preset}` });
     try {
@@ -615,6 +673,7 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       const view = adaptExperimentView(data);
       render(view);
       setStatus(view.statusLabel);
+      if (autoplay && view.canStep && !panel.hidden) playback.play();
       if (mode === 'compare' && view.status === 'running') {
         pollTimer = setTimeout(() => pollUntilDone(activeId, token), 180);
       }
@@ -622,15 +681,21 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       if (error.name === 'AbortError' || token !== runToken) return;
       setStatus(error.message, true);
       hub.emit({ subsystem: 'session', type: 'failed', message: error.message });
+    } finally {
+      if (token === runToken) {
+        creating = false;
+        refreshControls();
+      }
     }
   }
 
   async function stepNext() {
-    if (!activeId || stepping) return;
+    if (!activeId || stepping || !currentView.canStep) return false;
+    const automatic = playback.running;
     stepping = true;
     const targetId = activeId;
     const token = runToken;
-    q('exp-step-next').disabled = true;
+    refreshControls();
     try {
       const data = await apiJson(`/api/experiments/${encodeURIComponent(targetId)}/step`, {
         method: 'POST',
@@ -639,19 +704,24 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       const view = adaptExperimentView(data);
       emitStepProgress(currentView, view);
       render(view);
-      setStatus(view.error ? view.error : view.statusLabel, Boolean(view.error));
+      const paused = automatic && !playback.running && view.canStep;
+      setStatus(view.error || (paused ? 'Đã tạm dừng.' : view.statusLabel), Boolean(view.error));
+      return view.canStep && !view.error;
     } catch (error) {
       if (error.name === 'AbortError' || token !== runToken) return;
       setStatus(error.message, true);
+      return false;
     } finally {
       if (token === runToken) {
         stepping = false;
-        q('exp-step-next').disabled = !currentView.canStep;
+        refreshControls();
       }
     }
   }
 
   function clearSession() {
+    creating = false;
+    playback.pause();
     const idToCancel = activeId;
     const statusToCancel = activeStatus;
     activeId = null;
@@ -691,6 +761,8 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     q('exp-run-compare').onclick = () => start('compare');
     q('exp-run-step').onclick = () => start('step');
     q('exp-step-next').onclick = () => stepNext();
+    if (playButton) playButton.onclick = togglePlayback;
+    if (speed) speed.onchange = playback.retime;
     q('exp-reset').onclick = () => reset();
     q('exp-export-csv').onclick = () => {
       if (!currentView.records.length) return;
@@ -756,6 +828,8 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
       'export-png', 'save-config', 'load-config']) {
       q('exp-' + id).onclick = null;
     }
+    if (playButton) playButton.onclick = null;
+    if (speed) speed.onchange = null;
     q('exp-config-file').onchange = null;
     cleanupAlign?.();
     cleanupAlign = null;
@@ -765,5 +839,5 @@ export function createExperimentController(panel, { fetchImpl = fetch } = {}) {
     initialized = false;
   }
 
-  return { init, detach, reset, hub, getState: () => ({ activeId, config, view: currentView }) };
+  return { init, detach, reset, pause, hub, getState: () => ({ activeId, config, view: currentView }) };
 }
