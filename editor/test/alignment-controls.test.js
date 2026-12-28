@@ -76,6 +76,8 @@ test('mountAlignmentControls phát cấu hình mặc định {method:"A1",step_d
   const methodSelect = root.querySelectByName('a');
   const stepSelect = root.querySelectByName('step_deg');
   assert.ok(methodSelect && stepSelect);
+  assert.equal(methodSelect.id, 'exp-a');
+  assert.equal(stepSelect.id, 'exp-step-deg');
   assert.deepEqual(
     methodSelect.children.map((o) => o.value),
     ALIGNMENT_METHODS.map((m) => m.value),

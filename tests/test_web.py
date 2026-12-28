@@ -444,9 +444,19 @@ def test_experiment_runner_supports_custom_error_metric_via_di():
     assert rec["diagonal_error_m"] <= 0.05
 
 
-def test_experiment_api_unavailable_without_a_and_live_step_with_injected_stub(tmp_path):
-    # Arrange: mặc định khi thiếu module A phải báo 503 trung thực, không giả stub
-    missing_app = WebApplication(tmp_path / "no_a")
+def test_experiment_api_unavailable_without_a_and_live_step_with_injected_stub(
+    tmp_path, monkeypatch
+):
+    from office3d.web import experiment as exp_mod
+
+    # Arrange: khi thiếu module A phải báo 503 trung thực, không giả stub
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            exp_mod,
+            "probe_subsystem_a",
+            lambda: (None, None, ["office3d.web.alignment", "office3d.web.presets"]),
+        )
+        missing_app = WebApplication(tmp_path / "no_a")
     st_caps, caps = missing_app.request_json("GET", "/api/experiments/capabilities")
     assert st_caps == 200 and caps["available"] is False
     st_post, err = missing_app.request_json("POST", "/api/experiments", b"{}", "application/json")
@@ -2049,3 +2059,166 @@ def test_chinh_tc12_ocp_register_known_axis_strategy_and_mae_metric():
         assert abs(out["area_m2"] - 20.0) <= 0.05
     finally:
         ALIGNER_REGISTRY.pop("KNOWN_AXIS", None)
+
+
+def test_chinh_hoang_integration_4_pairs_x_6_presets_real_solvers(tmp_path):
+    """Tích hợp thật A1/A2 + B1/B2 + ExperimentRunner trên cả 6 preset P01..P06 (không stub)."""
+    import math
+
+    from office3d.web.alignment import make_aligner
+    from office3d.web.experiment import ExperimentManager, ExperimentRunner
+    from office3d.web.presets import make_case
+    from office3d.web.walls import make_wall_estimator
+
+    app = WebApplication(tmp_path / "web_int", experiment_manager=ExperimentManager())
+    status, caps = app.request_json("GET", "/api/experiments/capabilities")
+    assert status == 200
+    assert caps["available"] is True
+    assert caps["missing"] == []
+
+    runner = ExperimentRunner(
+        aligner_factory=make_aligner,
+        wall_factory=make_wall_estimator,
+        case_provider=make_case,
+    )
+    expected_pairs = {("A1", "B1"), ("A1", "B2"), ("A2", "B1"), ("A2", "B2")}
+    for preset in ("P01", "P02", "P03", "P04", "P05", "P06"):
+        records = runner.compare_matrix(
+            preset=preset, n=20_000, seed=42, step_deg=1.0, epsilon_m=0.001, max_iter=50
+        )
+        assert {(r["a"], r["b"]) for r in records} == expected_pairs
+        for rec in records:
+            assert rec["status"] == "completed", f"{preset} {rec['a']}{rec['b']} -> {rec}"
+            for key in (
+                "angle_error_deg",
+                "edge_long_m",
+                "edge_short_m",
+                "max_edge_error_pct",
+                "area_m2",
+                "area_error_pct",
+                "elapsed_ms",
+            ):
+                assert math.isfinite(rec[key]), f"{preset} {rec['a']}{rec['b']} {key}={rec[key]}"
+            assert rec["angle_error_deg"] <= 1.0, f"{preset} {rec['a']}{rec['b']} angle={rec}"
+            assert rec["max_edge_error_pct"] <= 1.0, f"{preset} {rec['a']}{rec['b']} edge={rec}"
+            assert rec["area_error_pct"] <= 2.0, f"{preset} {rec['a']}{rec['b']} area={rec}"
+
+
+def test_chinh_hoang_integration_api_compare_step_cancel_csv(tmp_path):
+    """Kiểm thử API thật Compare, Step (iterator), Cancel/Reset và CSV với bộ giải A×B thật."""
+    import time
+
+    app = WebApplication(tmp_path / "web_api_int")
+
+    # 1. Compare 4 cặp trên P02
+    st, created = app.request_json(
+        "POST",
+        "/api/experiments",
+        json.dumps(
+            {
+                "mode": "compare",
+                "config": {
+                    "version": 1,
+                    "preset": "P02",
+                    "n": 8000,
+                    "seed": 42,
+                    "a": "A1",
+                    "b": "B1",
+                    "step_deg": 1.0,
+                    "epsilon_m": 0.001,
+                    "max_iter": 50,
+                },
+            }
+        ).encode(),
+        "application/json",
+    )
+    assert st == 202
+    exp_id = created["id"]
+    deadline = time.monotonic() + 20.0
+    data = created
+    while data["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        st, data = app.request_json("GET", f"/api/experiments/{exp_id}")
+        assert st == 200
+    assert data["status"] == "completed"
+    assert len(data["records"]) == 4
+    assert {r["a"] + r["b"] for r in data["records"]} == {"A1B1", "A1B2", "A2B1", "A2B2"}
+    for rec in data["records"]:
+        assert rec["status"] == "completed"
+        assert len(rec.get("overlay_polygon_xy", [])) == 4
+
+    csv_text = app.experiments.csv(exp_id)
+    csv_lines = [line for line in csv_text.strip().splitlines() if line]
+    assert len(csv_lines) == 5
+    assert "NaN" not in csv_text
+
+    # 2. Step mode thật A2 × B2 trên P02
+    st, step_job = app.request_json(
+        "POST",
+        "/api/experiments",
+        json.dumps(
+            {
+                "mode": "step",
+                "config": {
+                    "version": 1,
+                    "preset": "P02",
+                    "n": 8000,
+                    "seed": 42,
+                    "a": "A2",
+                    "b": "B2",
+                    "step_deg": 1.0,
+                    "epsilon_m": 0.001,
+                    "max_iter": 50,
+                },
+            }
+        ).encode(),
+        "application/json",
+    )
+    assert st == 201
+    step_id = step_job["id"]
+    assert step_job["step_mode"] == "live_iterator"
+    cur = step_job
+    prev_total = 0
+    for _ in range(120):
+        st, cur = app.request_json("POST", f"/api/experiments/{step_id}/step")
+        assert st == 200
+        sess = cur["session"]
+        total = len(sess["history_a"]) + len(sess["history_b"])
+        assert total == prev_total + 1
+        prev_total = total
+        if cur["status"] in {"completed", "not_converged", "failed"}:
+            break
+    assert cur["status"] == "completed"
+    assert len(cur["session"]["history_a"]) >= 1
+    assert len(cur["session"]["history_b"]) >= 1
+    assert cur["records"][0]["area_error_pct"] <= 2.0
+
+    # 3. Step + Cancel (Reset)
+    st, c_job = app.request_json(
+        "POST",
+        "/api/experiments",
+        json.dumps(
+            {
+                "mode": "step",
+                "config": {
+                    "version": 1,
+                    "preset": "P01",
+                    "n": 8000,
+                    "seed": 42,
+                    "a": "A1",
+                    "b": "B1",
+                    "step_deg": 1.0,
+                    "epsilon_m": 0.001,
+                    "max_iter": 50,
+                },
+            }
+        ).encode(),
+        "application/json",
+    )
+    assert st == 201
+    c_id = c_job["id"]
+    st, _ = app.request_json("POST", f"/api/experiments/{c_id}/step")
+    assert st == 200
+    st, cancelled = app.request_json("POST", f"/api/experiments/{c_id}/cancel")
+    assert st == 200
+    assert cancelled["status"] == "cancelled"

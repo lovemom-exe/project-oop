@@ -71,6 +71,7 @@ export function mountAlignmentControls(root, onChange) {
   const doc = root.ownerDocument ?? globalThis.document ?? null;
   const container = makeElement(doc, 'div');
   container.className = 'alignment-controls';
+  if (container.style) container.style.display = 'contents';
   container.setAttribute?.('data-role', 'alignment-controls');
 
   const methodField = makeElement(doc, 'label');
@@ -78,6 +79,7 @@ export function mountAlignmentControls(root, onChange) {
   const methodTitle = makeElement(doc, 'span');
   methodTitle.textContent = 'Phương pháp căn trục (A)';
   const methodSelect = makeElement(doc, 'select');
+  methodSelect.id = 'exp-a';
   methodSelect.name = 'a';
   methodSelect.setAttribute?.('aria-label', 'Phương pháp căn trục (A)');
   methodSelect.setAttribute?.('data-control', 'method');
@@ -100,6 +102,7 @@ export function mountAlignmentControls(root, onChange) {
   const stepTitle = makeElement(doc, 'span');
   stepTitle.textContent = 'Bước góc (°)';
   const stepSelect = makeElement(doc, 'select');
+  stepSelect.id = 'exp-step-deg';
   stepSelect.name = 'step_deg';
   stepSelect.setAttribute?.('aria-label', 'Bước góc (độ)');
   stepSelect.setAttribute?.('data-control', 'step_deg');
@@ -119,7 +122,9 @@ export function mountAlignmentControls(root, onChange) {
 
   container.appendChild(methodField);
   container.appendChild(stepField);
-  if (typeof root.appendChild === 'function') {
+  if (typeof root.replaceChildren === 'function') {
+    root.replaceChildren(container);
+  } else if (typeof root.appendChild === 'function') {
     root.appendChild(container);
   }
 
